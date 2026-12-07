@@ -38,12 +38,14 @@ class EmueraBridgeTests(unittest.TestCase):
             raise AssertionError('C# STA 启动器与目标内输入观察器尚未实现')
         subprocess.run([sys.executable, '-B', '-X', 'utf8', str(PLUGIN / 'build.py'),
                         '--output', str(cls.launcher_template)], check=True,
-                       capture_output=True, text=True, encoding='utf-8')
+                       capture_output=True, text=True, encoding='utf-8',
+                       creationflags=subprocess.DETACHED_PROCESS)
 
         cls.testing_template = Path(cls.build_temp.name) / 'GameQaEmueraTesting.exe'
         subprocess.run([sys.executable, '-B', '-X', 'utf8', str(PLUGIN / 'build.py'),
                         '--output', str(cls.testing_template), '--testing'], check=True,
-                       capture_output=True, text=True, encoding='utf-8')
+                       capture_output=True, text=True, encoding='utf-8',
+                       creationflags=subprocess.DETACHED_PROCESS)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='gameqa-emuera-')
@@ -114,7 +116,8 @@ class EmueraBridgeTests(unittest.TestCase):
         self.process = subprocess.Popen([sys.executable, '-B', '-X', 'utf8', str(self.host_script),
             '--runtime', str(self.runtime / 'Emuera.exe'), '--launcher', str(self.exe),
             '--directory', str(self.directory), '--session', session], cwd=BASE,
-            env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, stdout=self.log, stderr=subprocess.STDOUT)
+            env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, stdout=self.log, stderr=subprocess.STDOUT,
+            creationflags=subprocess.DETACHED_PROCESS)
         self.addCleanup(self.stop)
         self.until(lambda: (self.directory / 'connection.json').exists() or self.process.poll() is not None, 15)
         self.assertIsNone(self.process.poll(), (self.root / 'host.txt').read_text(encoding='utf-8'))
@@ -154,7 +157,7 @@ class EmueraBridgeTests(unittest.TestCase):
         state = self.start()
         self.assertTrue(state['paused'])
         self.assertEqual(state['held'], [])
-        self.assertEqual(state['capabilities'], ['confirm', 'wait'])
+        self.assertEqual(state['capabilities'], ['confirm', 'submit', 'wait'])
         self.assertEqual(state['buttons'], ['ok'])
         self.assertEqual(state['pause_scope'], 'input')
         self.assertIs(state['simulation_pause'], False)
@@ -187,8 +190,80 @@ class EmueraBridgeTests(unittest.TestCase):
         self.assertEqual(len(self.observer()['events']), 2)
         self.client.action('confirm', duration_ms=50, command_id='second-confirm')
         self.client.action('confirm', duration_ms=50, command_id='restart-original')
+        self.client.action('submit', text='7', duration_ms=50, command_id='restart-number')
+        self.client.action('submit', text='凯伊测试', duration_ms=50, command_id='restart-name')
+        self.client.action('confirm', duration_ms=50, command_id='restart-menu')
         self.client.action('confirm', duration_ms=50, command_id='after-restart')
-        self.assertEqual(len(self.observer()['events']), 8)
+        self.assertEqual(len(self.observer()['events']), 14)
+
+    def open_text_menu(self):
+        self.start()
+        self.client.resume()
+        for index in range(3):
+            self.client.action('confirm', duration_ms=50, command_id='menu-' + str(index))
+
+    def test_submit_at_enter_wait_is_rejected_without_input(self):
+        self.start()
+        self.client.resume()
+        before = len(self.observer()['events'])
+        with self.assertRaises(ValueError):
+            self.client.action('submit', text='7', duration_ms=50)
+        self.assertEqual(len(self.observer()['events']), before)
+        self.assertFalse(self.client.status().get('error'))
+
+    def test_pause_during_submit_preserves_consumption_and_releases(self):
+        self.open_text_menu()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            running = pool.submit(self.client.action, 'submit', text='7', duration_ms=1000, command_id='submit-held')
+            self.until(lambda: self.observer().get('held'))
+            self.client.pause()
+            self.until(lambda: self.client.status().get('paused') and not self.client.status().get('held'))
+            with self.assertRaises(RuntimeError):
+                running.result(4)
+        result = self.client.result('submit-held')
+        self.assertTrue(result['press_consumed'] and result['release_consumed'])
+        self.assertEqual(result['submitted_text'], '7')
+        self.assertFalse(result['ok'])
+        with self.assertRaises(RuntimeError):
+            self.client.action('submit', text='凯伊测试', duration_ms=50)
+
+    def test_submit_lease_expiry_releases_without_next_input(self):
+        self.open_text_menu()
+        self.request('submit-expired', dict(action='submit', text='7', duration_ms=1000))
+        write_json(self.directory / 'lease.json', dict(session_id=self.session, expires_at=time.time() + .3))
+        self.until(lambda: (self.directory / 'results/submit-expired.json').exists())
+        result = self.client.result('submit-expired')
+        self.assertFalse(result['ok'])
+        self.assertTrue(result['press_consumed'] and result['release_consumed'])
+        self.assertEqual(result['submitted_text'], '7')
+        self.assertFalse(self.observer()['held'])
+
+    def test_numeric_and_unicode_submit_reaches_original_game_script(self):
+        self.start()
+        with self.assertRaises((ValueError, RuntimeError)):
+            self.client.action('submit', text='7', duration_ms=50)
+        self.assertFalse(self.observer()['events'])
+        self.client.resume()
+        for index in range(3):
+            self.client.action('confirm', duration_ms=50, command_id='open-menu-' + str(index))
+        for ident, text, colour in [('number', '7', (220, 64, 200)), ('name', '凯伊测试', (64, 180, 255))]:
+            result = self.client.action('submit', text=text, duration_ms=70, command_id=ident)
+            self.assertEqual(result['submitted_text'], text)
+            self.assertTrue(result['press_consumed'] and result['release_consumed'])
+            self.assertEqual(result['held'], [])
+            with Image.open(result['screenshot']) as image:
+                self.assertGreater(sum(1 for pixel in image.convert('RGB').getdata()
+                    if all(abs(a - b) <= 12 for a, b in zip(pixel, colour))), 100)
+            count = len(self.observer()['events'])
+            repeated = self.client.action('submit', text=text, duration_ms=70, command_id=ident)
+            self.assertEqual(repeated['screenshot_sha256'], result['screenshot_sha256'])
+            with self.assertRaises((ValueError, RuntimeError)):
+                self.client.action('submit', text='different', duration_ms=70, command_id=ident)
+            self.assertEqual(len(self.observer()['events']), count)
+        for text in ('bad\nline', '', 'x' * 129):
+            with self.assertRaises(ValueError):
+                self.client.action('submit', text=text, duration_ms=50)
+        self.assertEqual(len(self.observer()['events']), 10)
 
     def test_wrong_runtime_hash_rejected_before_launch(self):
         runtime = self.runtime / 'Emuera.exe'

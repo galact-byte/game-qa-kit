@@ -6,18 +6,26 @@
 
 在「准备游戏」中选择 `plugins/emuera/samples/` 目录，组件目录选包含已登记 `Emuera.exe` 的本机目录，再指定一个全新的 E 盘测试目录。便携包内的场景位于 `GameQA/_internal/plugins/emuera/samples/`。本机需要 Windows .NET Framework 4 的 C# 编译器。准备阶段会复制场景与运行时并编译启动器，启动前再次核对副本摘要。
 
-启动后先在独立桌面取得场景就绪的首图，此时输入暂停。显式恢复后可发送确认与等待。退出会核对松键与进程回收，运行副本、截图和回执保留在测试目录。
+启动后先在独立桌面取得场景就绪的首图，此时输入暂停。显式恢复后可发送确认、等待，以及数字／文本菜单提交。退出会核对松键与进程回收，运行副本、截图和回执保留在测试目录。
 
 ## 组成与输入
 
 - `build.py`：使用本机已有的 .NET Framework 4 C# 编译器构建 x86 启动器；不下载或安装工具。`--testing` 仅供故障夹具使用，生产构建不包含遮图或卡死开关。
-- `Launcher.cs`：STA 启动器通过原程序集入口运行引擎，在原入口设置 WinForms 默认值之后绑定目标输入框。只投递正常 Enter 消息；在原 `richTextBox1_KeyDown` 返回后的观察器中确认按下，在目标 UI 线程的 KeyUp 事件中确认松开。每次发送前重新核对处理器顺序；待处理输入期间不通过嵌套消息循环发布活性。
+- `Launcher.cs`：STA 启动器通过原程序集入口运行引擎，在原入口设置 WinForms 默认值之后绑定目标输入框。确认动作投递正常 Enter 消息；菜单提交在目标 UI 线程设置原输入框文本后，仍由原 Enter 处理器提交；在原 `richTextBox1_KeyDown` 返回后的观察器中确认按下，在目标 UI 线程的 KeyUp 事件中确认松开。每次发送前重新核对处理器顺序；待处理输入期间不通过嵌套消息循环发布活性。
 - `host.py`：独立 Python 宿主入口，使用共用 `gameqakit/duration_host.py` 监督循环，持有 Win32 Desktop／Job，管理 BridgeClient 会话、租约、暂停、真实输入回执和保护期限。
 - `capture_worker.py`：保留的取图入口，转交共用 `gameqakit/capture_worker.py`；连接本批桌面并沿用现有客户区取图和无效图像判据，阻塞时由宿主回收。
 
-只开放 `confirm`、`wait` 与显式恢复，动作 `duration_ms` 为 1–1000 的整数，按钮仅声明 `ok`。初始输入暂停；`pause_scope=input`、`simulation_pause=false`。UI 观察序号不代表游戏帧，暂停时游戏仍可运行并持续生成新预览。只有实际按下、实际松开和操作后的有效新图齐备，才发布确认动作成功回执。
+开放 `confirm`、`submit`、`wait` 与显式恢复，动作 `duration_ms` 为 1–1000 的整数，按钮仅声明 `ok`。初始输入暂停；`pause_scope=input`、`simulation_pause=false`。UI 观察序号不代表游戏帧，暂停时游戏仍可运行并持续生成新预览。只有实际按下、实际松开和操作后的有效新图齐备，才发布确认动作成功回执。
 
-数字／文本菜单没有协议动作。早期探针输入数字 `7` 的结果不属于本桥能力，不能据此声称常见 Emuera 数字菜单可用。桥不调用场景推进、保存／读取函数，不修改输入框文本或游戏进度。
+`submit` 用于已进入 `INPUT`／`INPUTS` 的数字或单行文本提示：仅当 `control_status.text_input_ready=true` 时提交，普通 Enter 等待界面拒绝文本，不排队或盲目重试。`text` 为非空单行字符串，最多 128 个 UTF-16 代码单元；换行、控制字符、Unicode 行分隔符及孤立代理项会在输入前拒绝。数字也传字符串，例如 `"7"`。此动作不支持 v1 或其他引擎。
+
+```json
+{"action":"submit","text":"7","duration_ms":70,"command_id":"choose-7","confirm":true}
+```
+
+上例用于已绑定本批实例的 MCP `control_action`；名称输入可把 `text` 换成中文名称。具名路线 `route_step` 接受相同参数，并另外要求 `step_id` 和 `label`。`submitted_text` 回执只在原处理器返回后记录；成功还须确认松键和操作后新图，游戏是否接受选项仍应检查画面。相同编号相同内容返回既有回执，不重复输入；不同内容不能复用编号。文本会进入本地请求、回执及路线记录，不用于密码或其他敏感输入。
+
+桥只设置原输入框并走原 Enter 提交路径，不直接改写 `RESULT`／`RESULTS`、场景、保存／读取函数或游戏进度。当前自写样本依次演示两次 Enter、再一次 Enter 打开数字菜单、提交 `7`、提交 `凯伊测试`；正确分支分别显示 `NUMBER ACCEPTED 7` 和 `NAME ACCEPTED 凯伊测试`。场景文件采用 UTF-8 BOM，避免固定运行时按旧代码页误读中文。新旧两份登记自写脚本摘要仍可识别，但旧场景没有数字菜单。
 
 ## 生命周期
 
@@ -37,7 +45,7 @@ $env:TMP = '<E 盘测试临时目录>'
 $env:TEMP = $env:TMP
 $env:GAMEQAKIT_TEST_EMUERA = '<包含已核对 Emuera.exe 的组件目录>'
 $env:GAMEQAKIT_TEST_EVIDENCE = '<全新证据目录>'
-python -B -X utf8 -W error::ResourceWarning -m unittest tests.test_emuera_bridge -v
+python -B -X utf8 -W error::ResourceWarning -m unittest tests.test_emuera_submit tests.test_emuera_bridge tests.test_emuera_managed -v
 ```
 
 测试构造自写 CSV／ERB，不运行商业剧情、不携带原存档。缺少 Windows 或显式组件目录时真实测试明确跳过，不计为通过；组件摘要错误时拒绝启动。正常存读档夹具通过 Enter 触发原 ERB 逻辑，在第 1 槽保存 `123`、改为 `999`、同进程和新会话读取为 `123`。`storage-ledger.json` 记录新建文件、摘要与还原方式，自写存档证据单独保留。
@@ -52,8 +60,8 @@ python plugins/emuera/host.py --runtime '<自写工程>/Emuera.exe' --launcher '
 
 ## 使用边界与回退
 
-通用入口验证范围为固定构建的自写场景。商业游戏、数字／文本菜单、其他版本、受管存读档、长期稳定性与真人并发仍待验证。商业样本识别为 `emuera_candidate`，使用 `adapter=null` 和 `control_verified=false`。
+通用入口验证范围为固定构建的自写场景。数字／中文菜单已在登记的自写场景和真实 MCP／具名路线验证，不等于商业游戏菜单已验收。商业游戏、其他版本、受管存读档、长期稳定性与真人并发仍待验证。商业样本识别为 `emuera_candidate`，使用 `adapter=null` 和 `control_verified=false`。
 
 独立桌面只隔离桌面输入，不隔离任意文件、注册表或网络。路径定向仅针对已核查的实验工程，不能把本桥直接放入原游戏当作安全启动器。
 
-仓库仅包含自有桥、构建脚本和夹具，不分发反编译输出、原运行时、商业资源或原存档。来源及许可限制见 [SOURCES.md](SOURCES.md)。移除本目录和对应测试可撤回 Emuera 实验桥；共用监督器还服务 KiriKiri，不随单个插件删除。共用协议和现有受管入口无接口变化。
+仓库仅包含自有桥、构建脚本和夹具，不分发反编译输出、原运行时、商业资源或原存档。来源及许可限制见 [SOURCES.md](SOURCES.md)。移除本目录和对应测试可撤回 Emuera 实验桥；共用监督器还服务 KiriKiri，不随单个插件删除。现有确认／等待及受管入口兼容；新增 `submit` 需要新宿主、新启动器与新会话配套部署，不混用旧组件。回退使用上一版完整组件和旧登记场景，不覆盖旧会话证据。

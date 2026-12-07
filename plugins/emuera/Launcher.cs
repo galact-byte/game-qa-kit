@@ -106,7 +106,7 @@ namespace GameQa.Emuera
         RichTextBox input;
         bool ready;
         long seq;
-        string pendingId = "", pendingKind = "", lastCommand = "";
+        string pendingId = "", pendingKind = "", lastCommand = "", pendingText;
         bool held;
 #if GAMEQA_TESTING
         bool masked;
@@ -163,7 +163,7 @@ namespace GameQa.Emuera
             return false;
         }
 
-        bool AtInitialWait()
+        bool AtInputWait(bool enter)
         {
             // Idle 可早于原窗口的初始化定时器。等固定夹具进入 WAIT，再发布就绪。
             const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -171,7 +171,23 @@ namespace GameQa.Emuera
             if (console == null) return false;
             var type = console.GetType();
             return type.GetField("state", members).GetValue(console).ToString() == "WaitInput"
-                && (bool)type.GetProperty("IsWaitingEnterKey", members).GetValue(console, null);
+                && (bool)type.GetProperty("IsWaitingEnterKey", members).GetValue(console, null) == enter;
+        }
+
+        static bool ValidText(string text)
+        {
+            if (String.IsNullOrEmpty(text) || text.Length > 128) return false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char value = text[i];
+                if (Char.IsControl(value) || value == '\u2028' || value == '\u2029') return false;
+                if (Char.IsHighSurrogate(value))
+                {
+                    if (++i >= text.Length || !Char.IsLowSurrogate(text[i])) return false;
+                }
+                else if (Char.IsLowSurrogate(value)) return false;
+            }
+            return true;
         }
 
         void AppendObservers()
@@ -204,7 +220,9 @@ namespace GameQa.Emuera
                 Thread.Sleep(Timeout.Infinite);
 #endif
             held = kind == "down";
-            events.Add(new { id = pendingId, kind = kind, after_original_handler = true, seq = seq + 1 });
+            events.Add(new { id = pendingId, kind = kind, after_original_handler = true,
+                submitted_text = pendingText, seq = seq + 1 });
+            pendingText = null;
             if (events.Count > 128) events.RemoveAt(0);
             pendingId = pendingKind = "";
 #if GAMEQA_TESTING
@@ -220,7 +238,7 @@ namespace GameQa.Emuera
                 if (form == null && !Bind()) return;
                 if (!ready)
                 {
-                    if (!AtInitialWait()) return;
+                    if (!AtInputWait(true)) return;
                     ready = true;
                 }
                 // 嵌套 DoEvents 不能将尚未返回的输入处理器伪装成活跃、已消费。
@@ -253,6 +271,15 @@ namespace GameQa.Emuera
                     else
                     {
                         AppendObservers();
+                        object text;
+                        if (command.TryGetValue("text", out text))
+                        {
+                            if (action != "down" || !(text is string) || !ValidText((string)text) || !AtInputWait(false))
+                                throw new InvalidOperationException("Text submission requires a single-line input prompt");
+                            input.Text = (string)text;
+                            if (input.Text != (string)text) throw new InvalidOperationException("Input text changed");
+                            pendingText = input.Text;
+                        }
                         pendingId = (string)id;
                         pendingKind = action;
                         long bits = 1 | (0x1c << 16);
@@ -278,6 +305,7 @@ namespace GameQa.Emuera
             Launcher.Publish("observer", new {
                 session_id = Launcher.Session, pid = Launcher.Pid, seq = ++seq, ready = true,
                 hwnd = form.Handle.ToInt64(), input_hwnd = input.Handle.ToInt64(), held = held,
+                text_input_ready = AtInputWait(false),
                 application_path = Application.ExecutablePath,
                 engine_directory = (string)program.GetProperty("ExeDir").GetValue(null, null),
                 engine_name = (string)program.GetProperty("ExeName").GetValue(null, null), events = events

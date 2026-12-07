@@ -22,7 +22,8 @@ def build(output, *, testing=False, source=None):
     if testing:
         args.append('/define:GAMEQA_TESTING')
     args.append(str(source or Path(__file__).with_name('Launcher.cs')))
-    result = subprocess.run(args, capture_output=True, timeout=15, cwd=output.parent)
+    result = subprocess.run(args, capture_output=True, timeout=15, cwd=output.parent,
+                            creationflags=subprocess.DETACHED_PROCESS if os.name == 'nt' else 0)
     if result.returncode:
         diagnostic = (result.stdout + result.stderr).decode('mbcs', errors='replace')
         raise RuntimeError('C# 编译失败：\n' + diagnostic)

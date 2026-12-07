@@ -6,7 +6,8 @@ from .build import compiler_path
 from .host import RUNTIME_SHA256
 
 SCRIPT = 'gameqa-emuera-fixture.erb'
-SCRIPT_SHA256 = 'd1beff0ab344e407f9f66a4d66ce1e97c5ec452b082624c1fb19a3eacc5bfef8'
+SCRIPT_SHA256 = 'c40695ba896607625e1d747cad9085ec1a4810835c147ffbb41d46fbd69b2ebd'
+LEGACY_SCRIPT_SHA256 = 'd1beff0ab344e407f9f66a4d66ce1e97c5ec452b082624c1fb19a3eacc5bfef8'
 RUNTIME = 'Emuera.exe'
 LAUNCHER = 'GameQaEmuera.exe'
 LAUNCHER_SOURCE = Path(__file__).with_name('Launcher.cs')
@@ -17,9 +18,10 @@ GAMEBASE = ('タイトル,GameQA Emuera Bridge\nウィンドウタイトル,Game
 def source_digests(source):
     root = Path(source)
     no_links(root / SCRIPT)
-    if {p.name for p in root.iterdir()} != {SCRIPT} or file_digest(root / SCRIPT) != SCRIPT_SHA256:
+    digest = file_digest(root / SCRIPT)
+    if {p.name for p in root.iterdir()} != {SCRIPT} or digest not in {SCRIPT_SHA256, LEGACY_SCRIPT_SHA256}:
         raise ValueError('仅接受未经修改的 Emuera 自写场景目录')
-    return {SCRIPT: SCRIPT_SHA256}
+    return {SCRIPT: digest}
 
 
 def artifact_digests(artifacts):

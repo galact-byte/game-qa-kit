@@ -115,10 +115,10 @@ class RouteRun:
         self._flush()
         try:
             resumed = self.binding.execute('resume', {}, command_id=uuid.uuid4().hex)
-            self._check_result(resumed)
+            self._check_result(resumed, action='resume')
             result = self.binding.execute('action', {}, action=action, command_id=row['command_id'],
                                           timeout=timeout, **options)
-            self._check_result(result)
+            self._check_result(result, action=action)
             shot = Path(result['screenshot'])
             no_links(shot)
             if shot.parent.resolve() != (self.client.directory / 'screenshots').resolve():
@@ -152,9 +152,10 @@ class RouteRun:
         return deepcopy(row)
 
     @staticmethod
-    def _check_result(result):
+    def _check_result(result, *, action=None):
+        consumed = not (result.get('protocol') == 2 and action in ('resume', 'wait'))
         if (result.get('status') != 'done' or result.get('ok') is not True
-                or result.get('consumed') is not True or result.get('historical')):
+                or result.get('consumed') is not consumed or result.get('historical')):
             raise TimeoutError('动作结果未知或不是本轮新证据，停止后续步骤并查询原命令')
 
     def finish(self, outcome='unverified', note='', *, cleanup=None):

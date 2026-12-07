@@ -21,7 +21,7 @@ _BUTTONS = {'up', 'down', 'left', 'right', 'ok', 'cancel', 'shift', 'pageup', 'p
 _OPTIONAL_BUTTONS = {'square'}
 _ACTION_FIELDS = {'move': {'direction', 'frames'}, 'confirm': {'frames'}, 'cancel': {'frames'},
                   'wait': {'frames'}, 'press': {'button', 'frames'}, 'release': {'button', 'frames'},
-                  'click': {'x', 'y', 'frames'}}
+                  'click': {'x', 'y', 'frames'}, 'submit': {'text'}}
 
 
 def _read(path):
@@ -236,6 +236,8 @@ class BridgeClient:
         meta = self._connection()
         if meta['protocol'] == 2:
             return self._submit({'action': action, **options}, command_id, timeout)
+        if action == 'submit':
+            raise ValueError('帧协议不接受文本提交')
         if 'loading_mode' in options:
             raise ValueError('帧协议不接受 Bakin 加载意图')
         if 'duration_ms' in options:

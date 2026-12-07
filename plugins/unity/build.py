@@ -33,7 +33,8 @@ def compile_sources(output: Path, sources: list[Path], references: list[Path] = 
         arguments.extend(['/noconfig', '/nostdlib+'])
     arguments.extend('/reference:' + str(path.resolve()) for path in references)
     arguments.extend(str(path.resolve()) for path in sources)
-    result = subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    result = subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if result.returncode:
         raise RuntimeError(result.stdout.decode('utf-8', errors='replace'))
     if result.stdout:
@@ -63,7 +64,8 @@ def compile_il2cpp(game: Path, output: Path) -> None:
     dotnet = shutil.which('dotnet')
     if not dotnet:
         raise FileNotFoundError('找不到已安装的 dotnet SDK；不会自动安装')
-    sdks = subprocess.check_output([dotnet, '--list-sdks'], text=True, encoding='utf-8')
+    sdks = subprocess.check_output([dotnet, '--list-sdks'], text=True, encoding='utf-8',
+                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     import re
     compilers = [Path(root) / version / 'Roslyn/bincore/csc.dll'
                  for version, root in re.findall(r'([^\s]+)\s+\[([^\]]+)\]', sdks)]
@@ -78,7 +80,8 @@ def compile_il2cpp(game: Path, output: Path) -> None:
         command = [dotnet, str(compilers[-1]), '/nologo', '/utf8output', '/unsafe+', '/target:library', '/nostdlib+',
                    '/define:IL2CPP', '/warnaserror+', '/out:' + str(target)]
         command += ['/reference:' + str(p) for p in refs + list(extra)]
-        result = subprocess.run(command + [str(p) for p in sources], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        result = subprocess.run(command + [str(p) for p in sources], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode:
             raise RuntimeError(result.stdout.decode('utf-8', errors='replace'))
     compile_one(output, [ROOT / name for name in ('ControlCore.cs', 'LoadingWindow.cs', 'DesktopGuard.cs', 'InputBackend.cs', 'PhaseDiagnostics.cs', 'CapturePublisher.cs', 'GameQaBridge.cs', 'Il2CppEntry.cs')])
@@ -97,11 +100,13 @@ def main() -> None:
     args = parser.parse_args()
     if args.test_core:
         compile_sources(args.output, [ROOT / 'ControlCore.cs', ROOT / 'DesktopGuard.cs', ROOT.parents[1] / 'tests/unity/ControlCoreTests.cs'])
-        subprocess.run([str(args.output.resolve())], check=True)
+        subprocess.run([str(args.output.resolve())], check=True, stdin=subprocess.DEVNULL,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         mapped = args.output.with_name(args.output.stem + '-mapped.exe')
         compile_sources(mapped, [ROOT / 'ControlCore.cs', ROOT / 'ActionState.cs',
                                 ROOT.parents[1] / 'tests/unity/RewiredStateTests.cs'])
-        subprocess.run([str(mapped.resolve())], check=True)
+        subprocess.run([str(mapped.resolve())], check=True, stdin=subprocess.DEVNULL,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     else:
         if args.game_root is None:
             parser.error('构建插件需要 --game-root，仅读取其本地引用程序集')

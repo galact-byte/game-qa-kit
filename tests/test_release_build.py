@@ -11,11 +11,46 @@ SPEC.loader.exec_module(BUILD)
 
 
 class ReleaseBuildTests(unittest.TestCase):
+    def test_plugin_bundle_includes_resources_but_not_local_bytecode_caches(self):
+        spec_path = BUILD.ROOT / 'tools/GameQA.spec'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            plugin = root / 'plugins/emuera'
+            (plugin / '__pycache__').mkdir(parents=True)
+            for name in ('Launcher.cs', '说明.md', 'old.pyc', 'old.pyo', '__pycache__/host.cpython-312.pyc'):
+                (plugin / name).write_text('fixture', encoding='utf-8')
+            analysis = mock.Mock()
+            namespace = {'SPECPATH': str(root / 'tools'), 'Analysis': analysis,
+                         'PYZ': mock.Mock(), 'EXE': mock.Mock(), 'COLLECT': mock.Mock()}
+            with mock.patch('PyInstaller.utils.hooks.collect_submodules', return_value=[]), \
+                    mock.patch('PyInstaller.utils.hooks.copy_metadata', return_value=[]):
+                exec(compile(spec_path.read_text('utf-8'), str(spec_path), 'exec'), namespace)
+            bundled = set()
+            for source, destination in analysis.call_args.kwargs['datas']:
+                if not Path(destination).parts or Path(destination).parts[0] != 'plugins':
+                    continue
+                source = Path(source)
+                for item in source.rglob('*') if source.is_dir() else [source]:
+                    if item.is_file():
+                        relative = item.relative_to(source) if source.is_dir() else Path(item.name)
+                        bundled.add((Path(destination) / relative).as_posix())
+            self.assertEqual(bundled, {'plugins/emuera/Launcher.cs', 'plugins/emuera/说明.md'})
+
     def test_remote_windows_candidate_regressions_include_route_tools(self):
         workflow = (BUILD.ROOT / '.github/workflows/universal-desktop.yml').read_text(encoding='utf-8')
         windows = workflow.split('      - name: Run portable Windows regression suite', 1)[1].split('      - name:', 1)[0]
         self.assertIn('tests.test_route_report', windows)
         self.assertIn('tests.test_route_mcp', windows)
+
+    def test_both_windows_workflows_include_regression_suite_entrypoints(self):
+        for filename, marker in (
+                ('windows-release.yml', 'Run portable-entry and product lifecycle regressions'),
+                ('universal-desktop.yml', 'Run portable Windows regression suite')):
+            workflow = (BUILD.ROOT / '.github/workflows' / filename).read_text(encoding='utf-8')
+            command = workflow.split('      - name: ' + marker, 1)[1].split('      - name:', 1)[0]
+            for module in ('route_suite', 'suite_run', 'suite_gui', 'suite_mcp', 'suite_emuera'):
+                with self.subTest(workflow=filename, module=module):
+                    self.assertIn('tests.test_' + module, command)
 
     def test_remote_windows_candidate_retains_frozen_startup_evidence(self):
         workflow = (BUILD.ROOT / '.github/workflows/universal-desktop.yml').read_text(encoding='utf-8')

@@ -16,6 +16,34 @@ RUNTIME_SHA256 = 'a9af3d1e8b7eb4b9323faf6da6d770addf507e4fd2ee0eb5cfc2e58603fa58
 class Supervisor(FileSupervisor):
     engine = 'emuera'
     runtime_sha256 = RUNTIME_SHA256
+    actions = ('confirm', 'submit', 'wait')
+
+    def state(self):
+        return dict(super().state(), text_input_ready=self.observer.get('text_input_ready') is True)
+
+    def send(self, ident, kind):
+        command = dict(self.identity, id=ident, kind=kind)
+        if kind == 'down' and self.active and self.active['request']['payload']['action'] == 'submit':
+            command['text'] = self.active['request']['payload']['text']
+        publish(self.directory / 'input.json', command)
+
+    def observe(self):
+        super().observe()
+        active = self.active
+        if not active or active['request']['payload']['action'] != 'submit':
+            return
+        for event in self.observer.get('events', []):
+            if event.get('id') == active['down_id'] and event.get('kind') == 'down':
+                if (event.get('after_original_handler') is not True
+                        or event.get('submitted_text') != active['request']['payload']['text']):
+                    raise ValueError('原输入处理器未确认本次文本提交')
+                active['submitted_text'] = event['submitted_text']
+
+    def finish(self, screenshot=None):
+        evidence = dict(screenshot or {})
+        if self.active and self.active['request']['payload']['action'] == 'submit':
+            evidence['submitted_text'] = self.active.get('submitted_text')
+        super().finish(evidence)
 
 
 def run(runtime, launcher, directory, session, *, supervisor=Supervisor):

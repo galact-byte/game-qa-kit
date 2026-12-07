@@ -398,6 +398,9 @@ class App(QMainWindow):
         self.b_admission = self._nav("play", "AI 后台接入", self._game_admission)
         sl.addWidget(self.b_window)
         sl.addWidget(self.b_admission)
+        self.b_suite = self._nav("play", "多路线回归", self._route_suite)
+        self.b_suite.setAccessibleName("多路线回归")
+        sl.addWidget(self.b_suite)
         sl.addWidget(self._nav("database", "列出快照", lambda: self._run(self._list_saves)))
         sl.addWidget(self._nav("folder", "打开数据目录", self._open_data))
         sl.addStretch(1)
@@ -515,6 +518,10 @@ class App(QMainWindow):
         require_windows('AI 后台接入')
         from .admission_gui import AdmissionDialog
         AdmissionDialog(self).exec()
+
+    def _route_suite(self):
+        from .suite_gui import SuiteDialog
+        SuiteDialog(self).exec()
 
     def _refresh_profiles(self):
         self.cb_profile.clear(); self.cb_profile.addItems(_profile.list_profiles())

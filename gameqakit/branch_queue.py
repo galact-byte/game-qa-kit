@@ -222,6 +222,16 @@ class BatchQueue:
             write_json(Path(self.plan['report_directory']) / 'summary.json', report)
             return report
 
+    def route_call(self, branch_id, name, arguments):
+        """仅让套件编排活动就绪分支的现有路线协议，不暴露进程停止权。"""
+        with self._lock:
+            allowed = {'game_bind', 'control_status', 'route_begin', 'route_step', 'route_status', 'route_finish'}
+            row = next((item for item in self._rows if item['id'] == branch_id), None)
+            if (name not in allowed or row is None or row['state'] != 'ready'
+                    or self._closed or self._cancelled or self._blocked):
+                raise RuntimeError('只有活动就绪分支可以执行路线协议')
+            return self._call(row, name, **arguments)
+
     def finish(self, branch_id, *, outcome, evidence, note=''):
         with self._lock:
             if outcome not in ('passed', 'failed', 'unverified') or not isinstance(note, str):

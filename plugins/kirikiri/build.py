@@ -47,7 +47,8 @@ def build(output, *, mode, vcvars=Path('E:/vsCode/VSBuildTools/VC/Auxiliary/Buil
         script = folder / 'compile.cmd'
         script.write_text('@echo off\ncall "' + str(vcvars) + '" >nul\nif errorlevel 1 exit /b 1\n' +
                           subprocess.list2cmdline(args) + '\n', encoding='utf-8')
-        subprocess.run(['cmd', '/d', '/c', str(script)], cwd=folder, check=True)
+        subprocess.run(['cmd', '/d', '/c', str(script)], cwd=folder, check=True,
+                       stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     finally:
         for attempt in range(20):
             try:

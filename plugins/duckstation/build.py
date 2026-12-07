@@ -23,9 +23,11 @@ def build(output, *, test=False, vcvars=None):
         script = Path(tmp) / 'compile.cmd'
         script.write_text('@echo off\ncall "' + str(vcvars) + '" >nul\n'
                           'if errorlevel 1 exit /b 1\n' + subprocess.list2cmdline(['cl', *args]) + '\n', encoding='utf-8')
-        subprocess.run(['cmd', '/d', '/c', str(script)], cwd=tmp, check=True)
+        subprocess.run(['cmd', '/d', '/c', str(script)], cwd=tmp, check=True,
+                       stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     if test:
-        subprocess.run([str(output)], check=True)
+        subprocess.run([str(output)], check=True, stdin=subprocess.DEVNULL,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 if __name__ == '__main__':

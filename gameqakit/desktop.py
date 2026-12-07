@@ -141,6 +141,11 @@ class DesktopProcess:
             # Python 的 subprocess.STARTUPINFO 不传递 lpDesktop，必须用真实原生结构。
             attributes = None
             flags = 0x0404
+            if self.detached_stdio:
+                flags |= 0x00000008  # DETACHED_PROCESS; NULL standard handles alone still allocate a console.
+            else:
+                # 独立桌面不能替代控制台创建策略；默认分支同样禁止分配控制台窗口。
+                flags |= 0x08000000  # CREATE_NO_WINDOW; preserve inherited standard handles.
             startup_pointer = ctypes.pointer(si)
             try:
                 count = bool(self.disable_extension_points) + bool(self.inherited_handles)

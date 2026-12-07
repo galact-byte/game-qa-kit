@@ -7,7 +7,10 @@ ROOT = Path(SPECPATH).parent
 analysis = Analysis(
     [str(ROOT / 'tools/portable_entry.py')], pathex=[str(ROOT)],
     binaries=[],
-    datas=[(str(ROOT / 'plugins'), 'plugins'), (str(ROOT / 'LICENSE'), 'licenses/game-qa-kit'),
+    datas=[(str(path), str(Path('plugins') / path.parent.relative_to(ROOT / 'plugins')))
+           for path in sorted((ROOT / 'plugins').rglob('*'))
+           if path.is_file() and '__pycache__' not in path.parts and path.suffix not in {'.pyc', '.pyo'}]
+          + [(str(ROOT / 'LICENSE'), 'licenses/game-qa-kit'),
            (str(Path(sys.base_prefix) / 'LICENSE.txt'), 'licenses/Python'),
            (str(ROOT / 'tools/licenses'), 'licenses/open-source')]
           + copy_metadata('Pillow') + copy_metadata('PyQt6') + copy_metadata('PyQt6-Qt6')

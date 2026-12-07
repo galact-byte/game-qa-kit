@@ -4,7 +4,8 @@ import re
 BUTTONS = {'up', 'down', 'left', 'right', 'ok', 'cancel'}
 LOADING_MODE = 'bakin_title_new_game_v1'
 FIELDS = {'move': {'direction', 'duration_ms'}, 'confirm': {'duration_ms'},
-          'cancel': {'duration_ms'}, 'wait': {'duration_ms'}, 'resume': set()}
+          'cancel': {'duration_ms'}, 'wait': {'duration_ms'}, 'resume': set(),
+          'submit': {'text', 'duration_ms'}}
 
 
 def _buttons(value):
@@ -17,7 +18,8 @@ def validate_state(state):
             or type(state.get('observation_seq')) is not int or state['observation_seq'] < 0
             or type(state.get('max_duration_ms')) is not int or not 1 <= state['max_duration_ms'] <= 1000
             or not _buttons(state.get('buttons')) or not _buttons(state.get('held'))
-            or any(action not in FIELDS or action == 'resume' for action in state['capabilities'])):
+            or any(action not in FIELDS or action == 'resume' for action in state['capabilities'])
+            or 'submit' in state['capabilities'] and state.get('engine') != 'emuera'):
         raise RuntimeError('时间协议的观察序号、能力或暂停语义无效')
     modes = state.get('loading_modes', [])
     if modes not in ([], [LOADING_MODE]) or modes and state.get('engine') != 'bakin':
@@ -37,11 +39,20 @@ def validate_payload(payload, state):
         raise ValueError('时间后端仅接受显式毫秒动作，不接受 frames、press/release、click 或额外字段')
     if action == 'resume':
         return
+    if action == 'submit':
+        text = payload['text']
+        if (state.get('engine') != 'emuera' or action not in state.get('capabilities', [])
+                or state.get('text_input_ready') is not True
+                or not isinstance(text, str) or not text
+                or any(ord(char) < 32 or 127 <= ord(char) <= 159 or char in '\u2028\u2029'
+                       or 0xd800 <= ord(char) <= 0xdfff for char in text)
+                or len(text.encode('utf-16-le')) > 256):
+            raise ValueError('文本提交仅支持 Emuera 已声明能力的非空单行文本，最多 128 个 UTF-16 单元')
     duration = payload['duration_ms']
     if type(duration) is not int or not 1 <= duration <= state['max_duration_ms']:
         raise ValueError(f"duration_ms 必须为 1..{state['max_duration_ms']} 的整数")
     button = (payload.get('direction') if action == 'move' else 'ok' if action == 'confirm'
-              else 'cancel' if action == 'cancel' else None)
+              else 'cancel' if action == 'cancel' else 'ok' if action == 'submit' else None)
     if action == 'move' and button not in {'up', 'down', 'left', 'right'}:
         raise ValueError('移动方向必须为 up/down/left/right')
     if button is not None and button not in state['buttons']:
@@ -50,6 +61,9 @@ def validate_payload(payload, state):
 
 def validate_result(result, request):
     keyed = request['payload']['action'] not in ('resume', 'wait')
+    if (request['payload']['action'] == 'submit'
+            and result.get('submitted_text') != request['payload']['text']):
+        raise RuntimeError('缺少原处理器对本次文本提交的消费证据')
     loading = request['payload'].get('loading_mode') == LOADING_MODE
     if loading:
         elapsed = result.get('loading_elapsed_ms')

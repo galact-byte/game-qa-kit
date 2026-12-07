@@ -42,7 +42,8 @@ def build(version, output):
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
                     '--distpath', str(output / 'dist'), '--workpath', str(output / 'work'),
                     str(ROOT / 'tools/GameQA.spec')], cwd=ROOT, check=True,
-                   env={**os.environ, 'PYINSTALLER_CONFIG_DIR': str(output / 'cache')})
+                   env={**os.environ, 'PYINSTALLER_CONFIG_DIR': str(output / 'cache')},
+                   stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     app = output / 'dist/GameQA'
     (app / 'profiles').mkdir()
     shutil.copy2(ROOT / 'profiles/example.json', app / 'profiles/example.json')

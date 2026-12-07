@@ -42,6 +42,8 @@ _MANAGER = Manager()
 from gameqakit.branch_queue import BatchQueue
 _BATCH = BatchQueue()
 _ROUTE = None
+from gameqakit.suite_run import SuiteRun
+_SUITE = SuiteRun()
 
 
 def P():
@@ -314,7 +316,7 @@ def t_control_status(a):
 
 def t_control_action(a):
     _require_recorded_step()
-    options = {key: a[key] for key in ("frames", "duration_ms", "direction", "button", "x", "y", "loading_mode") if key in a}
+    options = {key: a[key] for key in ("frames", "duration_ms", "direction", "button", "x", "y", "loading_mode", "text") if key in a}
     if _BINDING.engaged:
         return _BINDING.execute('action', a, action=a['action'], command_id=a.get('command_id'),
                                 timeout=a.get('timeout', 5), **options)
@@ -366,7 +368,7 @@ def t_route_status(_a):
 
 
 def t_route_step(a):
-    options = {key: a[key] for key in ('frames', 'duration_ms', 'direction', 'button', 'x', 'y', 'loading_mode') if key in a}
+    options = {key: a[key] for key in ('frames', 'duration_ms', 'direction', 'button', 'x', 'y', 'loading_mode', 'text') if key in a}
     route = _route()
     row = route.step(a['step_id'], a['label'], a['action'], timeout=a.get('timeout', 5), **options)
     if row.get('image'):
@@ -383,11 +385,59 @@ def t_route_finish(a):
     return route.finish(a.get('outcome', 'unverified'), a.get('note', ''), cleanup=cleanup)
 
 
+def t_suite_case_save(a):
+    from gameqakit.route_suite import save_case
+    return save_case(a['report'], a['directory'], name=a['name'], start=a['start'], engine=a['engine'])
+
+
+def t_suite_save(a):
+    from gameqakit.route_suite import save_suite
+    return save_suite(a['cases'], a['directory'], name=a['name'])
+
+
+def t_suite_inspect(a):
+    from gameqakit.suite_run import make_plan
+    return make_plan(a['suite'], source=a['source'], artifacts=a['artifacts'], directory=a['directory'],
+                     checkpoint=a.get('checkpoint'), baseline=a.get('baseline'))
+
+
+def t_suite_start(a):
+    global _SUITE
+    if _SUITE.data is not None and a['plan'] != _SUITE.plan and _SUITE.status().get('settled'):
+        _SUITE.close()
+        _SUITE = SuiteRun()
+    return _SUITE.start(a['plan'], confirm=a.get('confirm'))
+
+
+def t_suite_status(a):
+    if a.get('directory'):
+        from gameqakit.suite_run import read_report
+        return read_report(a['directory'])
+    return _SUITE.status()
+
+
+def t_suite_images(data):
+    import base64
+    from gameqakit.route_suite import verified_image
+    pending = data.get('pending_review')
+    content = []
+    if pending and data.get('live'):
+        for key in ('current', 'reference'):
+            ref = pending[key]
+            shot = verified_image(Path(data['report_directory']), {k: ref[k] for k in ('image', 'sha256')})
+            if shot.stat().st_size <= 1024 * 1024:
+                content.append(dict(type='image', mimeType='image/png', data=base64.b64encode(shot.read_bytes()).decode('ascii')))
+            else:
+                data.setdefault('image_omitted', []).append(key + ' 超过内联上限，请按本轮路径读取并核对摘要')
+    return content
+
+
 PROFILE_NOTE = "按激活 profile 操作（GAMEQAKIT_PROFILE）。"
 CONFIRM = {"confirm": {"type": "boolean", "description": "危险操作必须显式传 true 才执行"}}
 DANGEROUS_TOOLS = {"click", "key", "load", "kill_game", "control_action", "control_resume",
                    'batch_start', 'batch_finish', 'route_begin', 'route_step', 'route_finish',
-                   'game_prepare', 'game_start', 'game_stop', 'background_start', 'background_input'}
+                   'game_prepare', 'game_start', 'game_stop', 'background_start', 'background_input',
+                   'suite_case_save', 'suite_save', 'suite_start', 'suite_advance', 'suite_review'}
 BRIDGE_FIELDS = {"directory": {"type": "string", "description": "插件会话目录；默认 profile 的 state/control，不是游戏目录"}}
 COMMAND_FIELDS = {**BRIDGE_FIELDS, "command_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
                   "timeout": {"type": "number", "minimum": 0.05, "maximum": 15},
@@ -468,12 +518,14 @@ TOOLS = {
     "control_status": ("查询插件身份、实际能力与暂停语义；v1 返回游戏帧，v2 返回观察序号与毫秒时间依据。不发送输入，无插件不降级。", _obj(BRIDGE_FIELDS), t_control_status),
     "control_action": ("统一后台动作，按插件能力执行并返回消费状态、执行依据与新截图；不使用系统键鼠。"
                        "需 confirm=true。超时先查 command_id，禁止换编号盲目重发。v1 用 frames；v2 必须显式传 duration_ms，二者互斥且不换算。press 是有界按键。",
-                       _obj({**CONFIRM, **COMMAND_FIELDS, "action": {"type": "string", "enum": ["move", "confirm", "cancel", "wait", "press", "release", "click"]},
+                       _obj({**CONFIRM, **COMMAND_FIELDS, "action": {"type": "string", "enum": ["move", "confirm", "cancel", "wait", "press", "release", "click", "submit"]},
                              "frames": {"type": "integer", "minimum": 1, "maximum": 120},
                              "duration_ms": {"type": "integer", "minimum": 1, "maximum": 1000,
                                              "description": "仅时间后端；与 frames 互斥，以 control_status 的能力上限为准"},
                              "loading_mode": {"type": "string", "enum": ["bakin_title_new_game_v1"],
                                               "description": "仅登记的 Bakin 标题新游戏确认；暂停无持键后异步观察，需审核地图新图并显式恢复"},
+                             "text": {"type": "string", "minLength": 1, "maxLength": 128,
+                                      "description": "仅 Emuera submit；非空单行，最多 128 个 UTF-16 单元；不得输入敏感内容"},
                              "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
                              "button": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}}, ["action"]), t_control_action),
     "control_result": ("按命令编号查询回执，不重发动作；historical=true 的旧会话证据不能指导当前操作。",
@@ -539,12 +591,39 @@ TOOLS.update({
                      _obj({**CONFIRM, 'outcome': {'type': 'string', 'enum': ['passed', 'failed', 'unverified']},
                            'note': {'type': 'string', 'maxLength': 4000}}), t_route_finish),
 })
+TOOLS.update({
+    'suite_case_save': ('把已复核通过的路线保存为可复用用例，复制已校验的步骤图片；不继承历史通过或进程权限，不覆盖旧目录。',
+                        _obj({**CONFIRM, **{k: {'type': 'string'} for k in ('report', 'directory', 'name', 'start', 'engine')}},
+                             ['report', 'directory', 'name', 'start', 'engine', 'confirm']), t_suite_case_save),
+    'suite_save': ('把多个用例按顺序组成可携带套件，不启动游戏，不覆盖旧目录。',
+                   _obj({**CONFIRM, 'cases': {'type': 'array', 'minItems': 1, 'maxItems': 100, 'items': {'type': 'string'}},
+                         'directory': {'type': 'string'}, 'name': {'type': 'string'}},
+                        ['cases', 'directory', 'name', 'confirm']), t_suite_save),
+    'suite_inspect': ('只读检查整套范围、游戏原件、组件、检查点和可选历史批次，生成摘要；不启动游戏。',
+                      _obj({k: {'type': 'string'} for k in ('suite', 'source', 'artifacts', 'directory', 'checkpoint', 'baseline')},
+                           ['suite', 'source', 'artifacts', 'directory']), t_suite_inspect),
+    'suite_start': ('确认摘要后创建本轮报告，随后 suite_advance 串行准备独立副本。每步都需本轮审图，不是自动通关。',
+                    _obj({**CONFIRM, 'plan': {'type': 'object'}}, ['plan', 'confirm']), t_suite_start),
+    'suite_advance': ('推进一次或轮询回收；同 request_id 不重复输入。返回新图和历史对照后必须先 suite_review。未知动作绝不盲重试。',
+                      _obj({**CONFIRM, 'request_id': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,64}$'}},
+                           ['request_id', 'confirm']), lambda a: _SUITE.advance(request_id=a['request_id'])),
+    'suite_status': ('查询本创建者进度；传 directory 只读历史结果，不获取停止权、不恢复执行。',
+                     _obj({'directory': {'type': 'string'}}), t_suite_status),
+    'suite_review': ('查看本关卡的新图并对照检查目标后记录本轮结论；必须匹配 token 和新图摘要，不能沿用历史通过。',
+                     _obj({**CONFIRM, 'token': {'type': 'string'}, 'outcome': {'type': 'string', 'enum': ['passed', 'failed', 'unverified']},
+                           'note': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'screenshot_sha256': {'type': 'string'}},
+                          ['token', 'outcome', 'note', 'screenshot_sha256', 'confirm']),
+                     lambda a: _SUITE.review(a['token'], outcome=a['outcome'], note=a['note'], screenshot_sha256=a['screenshot_sha256'])),
+    'suite_cancel': ('取消本创建者的后续步骤并请求回收；继续 suite_advance 直到回收已确认。报告不授予停止其他进程的权限。',
+                     _obj({}), lambda _a: _SUITE.cancel()),
+})
 TOOLS['platform_info'] = ('查询当前平台、架构及本版本可用功能。', _obj({}), lambda _a: platform_info())
 def _available_tools():
     if sys.platform == 'win32':
         return TOOLS
     common = {'platform_info', 'profile', 'save', 'list_saves', 'watch_report',
-              'watch_status', 'watch_events', 'engine_inspect', 'batch_inspect', 'batch_status'}
+              'watch_status', 'watch_events', 'engine_inspect', 'batch_inspect', 'batch_status',
+              'suite_case_save', 'suite_save', 'suite_inspect', 'suite_status'}
     features = platform_info()['features']
     if features['window_capture']:
         common |= {'win', 'capture', 'mark', 'watch_start', 'watch_stop', 'processes'}
@@ -553,7 +632,8 @@ def _available_tools():
                    'batch_start', 'batch_finish', 'batch_cancel',
                    'game_unbind', 'game_status', 'control_status', 'control_action',
                    'control_result', 'control_pause', 'control_resume',
-                   'route_begin', 'route_step', 'route_status', 'route_finish'}
+                   'route_begin', 'route_step', 'route_status', 'route_finish',
+                   'suite_start', 'suite_advance', 'suite_review', 'suite_cancel'}
     return {name: tool for name, tool in TOOLS.items() if name in common}
 
 
@@ -581,7 +661,7 @@ def handle(method, params):
         if name in DANGEROUS_TOOLS and args.get("confirm") is not True:
             raise ValueError(f"危险操作 {name} 需显式确认：请加 confirm=true（会改存档或向游戏发送输入）。")
         result = TOOLS[name][2](args)
-        content = []
+        content = t_suite_images(result) if name in {'suite_advance', 'suite_status'} and not args.get('directory') else []
         if (name in {"control_action", "control_resume", "control_result", "route_step"}
                 and args.get("include_image", name == 'route_step') is True
                 and (result.get("status") == "done" or result.get("in_progress") is True
@@ -626,7 +706,10 @@ def main():
         _serve()
     finally:
         try:
-            _BATCH.close()
+            try:
+                _SUITE.close()
+            finally:
+                _BATCH.close()
         finally:
             try:
                 _MANAGER.close()

@@ -65,9 +65,9 @@ def dispatch(hwnd, message, wparam, lparam):
         u.InvalidateRect(hwnd, None, True)
         u.UpdateWindow(hwnd)
         return 0
-    if message == 0xF:
+    if message in (0xF, 0x318):
         paint, rect = PAINT(), W.RECT()
-        dc = u.BeginPaint(hwnd, C.byref(paint))
+        dc = u.BeginPaint(hwnd, C.byref(paint)) if message == 0xF else wparam
         u.GetClientRect(hwnd, C.byref(rect))
         brush = g.CreateSolidBrush(0x992244 if clicked else 0x228844)
         u.FillRect(dc, C.byref(rect), brush)
@@ -76,7 +76,8 @@ def dispatch(hwnd, message, wparam, lparam):
         brush = g.CreateSolidBrush(0x3388bb)
         u.FillRect(dc, C.byref(rect), brush)
         g.DeleteObject(brush)
-        u.EndPaint(hwnd, C.byref(paint))
+        if message == 0xF:
+            u.EndPaint(hwnd, C.byref(paint))
         return 0
     return u.DefWindowProcW(hwnd, message, wparam, lparam)
 

@@ -14,6 +14,71 @@ from unittest import mock
 import unittest
 
 
+@unittest.skipUnless(os.name == 'nt', '需要 Windows 进程创建 API')
+class DesktopLaunchContractTests(unittest.TestCase):
+    def test_all_worker_modes_reject_console_allocation_before_native_launch(self):
+        from gameqakit import desktop
+
+        class LaunchCaptured(Exception):
+            pass
+
+        import itertools
+        for detached, isolated, mitigated in itertools.product((False, True), repeat=3):
+            with self.subTest(detached_stdio=detached, isolated_desktop=isolated,
+                              disable_extension_points=mitigated), tempfile.TemporaryDirectory() as directory:
+                child = desktop.DesktopProcess([sys.executable, '-c', 'pass'], cwd=directory,
+                                                detached_stdio=detached, isolated_desktop=isolated,
+                                                disable_extension_points=mitigated)
+
+                def intercept(application, command, process_security, thread_security,
+                              inherit_handles, flags, environment, cwd, startup, information):
+                    self.assertTrue(flags & (0x08000000 | 0x00000008),
+                                    '默认工作进程仍允许 Windows 分配控制台')
+                    self.assertFalse(flags & 0x00000010, '禁止请求新控制台')
+                    self.assertEqual(application, sys.executable)
+                    self.assertEqual(startup.contents.lpDesktop, child.desktop_name or None)
+                    self.assertEqual(bool(startup.contents.dwFlags & 0x100), detached)
+                    self.assertEqual(bool(flags & 0x00080000), mitigated)
+                    raise LaunchCaptured
+
+                # 在唯一实际创建进程的边界截断；红灯也不会真的创建黑框。
+                with mock.patch.object(desktop.k, 'CreateProcessW', side_effect=intercept):
+                    with self.assertRaises(LaunchCaptured):
+                        child.__enter__()
+                self.assertIsNone(child.desktop)
+                self.assertIsNone(child.job)
+                self.assertIsNone(child.process)
+
+    def test_no_console_flag_preserves_explicit_pipe_handle_inheritance(self):
+        import msvcrt
+        from gameqakit import desktop
+
+        class LaunchCaptured(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory() as directory, open(os.devnull, 'rb') as stream:
+            handle = msvcrt.get_osfhandle(stream.fileno())
+            os.set_handle_inheritable(handle, True)
+            child = desktop.DesktopProcess([sys.executable, '-c', 'pass'], cwd=directory,
+                                            inherited_handles=(handle,))
+
+            def intercept(application, command, process_security, thread_security,
+                          inherit_handles, flags, environment, cwd, startup, information):
+                self.assertTrue(inherit_handles)
+                self.assertTrue(flags & subprocess.CREATE_NO_WINDOW)
+                self.assertFalse(flags & subprocess.DETACHED_PROCESS)
+                self.assertTrue(flags & 0x00080000)
+                self.assertFalse(startup.contents.dwFlags & 0x100)
+                raise LaunchCaptured
+
+            with mock.patch.object(desktop.k, 'CreateProcessW', side_effect=intercept):
+                with self.assertRaises(LaunchCaptured):
+                    child.__enter__()
+            self.assertIsNone(child.desktop)
+            self.assertIsNone(child.job)
+            self.assertIsNone(child.process)
+
+
 @unittest.skipUnless(os.name == 'nt', '需要 Windows 桌面 API')
 class DesktopTests(unittest.TestCase):
     def setUp(self):
@@ -111,6 +176,16 @@ time.sleep(30)
                 parent.stdin.flush()
             parent.wait(5)
         self.assertEqual(parent.returncode, 0)
+
+    def test_detached_stdio_worker_does_not_allocate_a_console(self):
+        marker = self.root / 'console.json'
+        code = ('import ctypes,json;from pathlib import Path;'
+                f'Path({str(marker)!r}).write_text(json.dumps('
+                '{"console_code_page":ctypes.windll.kernel32.GetConsoleCP()}))')
+        with self.desktop.DesktopProcess([sys.executable, '-c', code], cwd=self.root,
+                                         detached_stdio=True) as child:
+            child.run()
+            self.assertEqual(self.wait_file(marker)['console_code_page'], 0)
 
     def test_capture_contains_entire_client_without_title_bar(self):
         self.exercise_capture()

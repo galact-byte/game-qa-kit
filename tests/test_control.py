@@ -90,6 +90,11 @@ class ControlTests(unittest.TestCase):
         request = json.loads((self.root / 'request.json').read_text())
         self.assertEqual(request['payload'], {'action': 'press', 'button': 'square', 'frames': 12})
 
+    def test_frame_protocol_rejects_submit_before_queue(self):
+        with self.assertRaisesRegex(ValueError, '帧协议不接受文本提交'):
+            self.client.action('submit', text='7', duration_ms=50)
+        self.assertFalse((self.root / 'request.json').exists())
+
     def test_invalid_actions_bounds_ids_and_extra_fields_do_not_queue(self):
         for action, options in [('move', {'direction': 'diagonal'}), ('wait', {'frames': 0}),
                                 ('wait', {'frames': True}), ('press', {'button': 'f12'}),
