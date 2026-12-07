@@ -194,7 +194,7 @@ class SuiteRunTests(unittest.TestCase):
         class ChangedPeer(RoutePeer):
             def call(self, name, arguments):
                 if name == 'route_step':
-                    self.bridge.state['frame'] = 180
+                    self.bridge.state['frame'] = max(180, self.bridge.state['frame'])
                 return super().call(name, arguments)
 
         self.run.close()

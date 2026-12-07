@@ -62,6 +62,16 @@ class SuiteLibraryTests(unittest.TestCase):
             self.save_case()
         self.assertFalse((self.root / '地图和菜单').exists())
 
+    def test_reference_root_alias_resolves_before_containment_check(self):
+        row = self.route.data['steps'][0]
+        reference = dict(image=row['image'], sha256=row['screenshot_sha256'])
+        alias = self.route.directory / 'images' / '..'
+        image = self.api.verified_image(alias, reference)
+        self.assertEqual(image, (self.route.directory / row['image']).resolve())
+        self.assertEqual(self.api.path(alias), self.route.directory.resolve())
+        with self.assertRaises(ValueError):
+            self.api.verified_image(alias, dict(reference, image='../outside.png'))
+
     def test_suite_snapshots_definitions_and_survives_source_library_move(self):
         self.save_case()
         suite = self.api.save_suite([self.root / '地图和菜单'], self.root / 'suite', name='日常回归')

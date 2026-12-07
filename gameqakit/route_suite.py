@@ -24,6 +24,7 @@ def path(value):
 def image_path(root, relative):
     if not isinstance(relative, str) or not re.fullmatch(r'[A-Za-z0-9_/-]+\.png', relative):
         raise ValueError('证据图片路径无效')
+    root = path(root)
     result = path(root / relative)
     if not result.is_relative_to(root) or not result.is_file():
         raise ValueError('证据图片越界或不存在')
