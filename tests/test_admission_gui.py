@@ -74,6 +74,34 @@ class AdmissionGuiTests(unittest.TestCase):
         self.assertEqual(self.recipe.manifest(self.seed), seed_before)
         self.manager.prepare.assert_not_called()
 
+    def test_mv_mz_checkpoint_reaches_real_plan_and_confirmation(self):
+        from tests.test_rpgmaker_admission import RpgMakerAdmissionTests
+        for engine, extension in (('rpgmaker_mv', 'rpgsave'), ('rpgmaker_mz', 'rmmzsave')):
+            with self.subTest(engine=engine):
+                self.engine = engine
+                RpgMakerAdmissionTests.setUp(self)
+                seed = self.root / 'checkpoint'
+                seed.mkdir()
+                names = {'file1.' + extension, 'global.' + extension}
+                for name in names:
+                    (seed / name).write_bytes(b'dedicated test data')
+                self.dialog.source.setText(str(self.source))
+                self.dialog.artifacts.setText(str(self.artifacts))
+                self.dialog.checkpoint.setText(str(seed))
+                self.dialog.check.click()
+                self.drain(lambda: not self.dialog.busy)
+                self.assertTrue(self.dialog.start.isEnabled(), self.dialog.detail.toPlainText())
+                plan = self.dialog.plan
+                self.assertEqual(set(plan['checkpoint']['files']), names)
+                self.assertIn('MV', self.dialog.checkpoint.toolTip())
+                self.assertIn('MZ', self.dialog.checkpoint.toolTip())
+                with mock.patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No) as question:
+                    self.dialog.start.click()
+                for name in names:
+                    self.assertIn(name, question.call_args.args[2])
+                self.manager.prepare.assert_not_called()
+                self.assertFalse(Path(plan['destination']).exists())
+
     def test_confirmation_identifies_checkpoint_and_imported_slots(self):
         self.checkpoint_fixture()
         (self.seed / 'Save07.rvdata2').write_bytes(b'last test slot')

@@ -48,6 +48,36 @@ class SuiteLibraryTests(unittest.TestCase):
         with self.assertRaises((ValueError, FileExistsError)):
             self.save_case()
 
+    def test_long_route_case_and_suite_are_not_limited_as_control_messages(self):
+        data = self.route.status()
+        original = data['steps'][0]
+        data['steps'] = []
+        for index in range(256):
+            row = copy.deepcopy(original)
+            row['step_id'] = f'step-{index:04d}'
+            row['request']['label'] = '检查目标' * 50
+            data['steps'].append(row)
+        report = self.route.directory / 'report.json'
+        write_json(report, data)
+        self.assertGreater(report.stat().st_size, 131072)
+        case = self.save_case()
+        case_root = self.root / '地图和菜单'
+        self.assertGreater((case_root / 'case.json').stat().st_size, 131072)
+        self.assertEqual(len(self.api.read_case(case_root)['steps']), 256)
+        suite_root = self.root / 'long-suite'
+        suite = self.api.save_suite([case_root], suite_root, name='长路线回归')
+        self.assertGreater((suite_root / 'suite.json').stat().st_size, 131072)
+        self.assertEqual(self.api.load_suite(suite_root), suite)
+        self.assertEqual(suite['cases'][0]['case_id'], case['case_id'])
+        with self.assertRaisesRegex(ValueError, '128 KiB'):
+            read_json(report)
+        data['steps'][0]['screenshot_sha256'] = '0' * 64
+        write_json(report, data)
+        with self.assertRaisesRegex(ValueError, '摘要|证据'):
+            self.api.save_case(report, self.root / 'tampered-long', name='长路线',
+                               start='测试起点', engine='rpgmaker_mv')
+        self.assertFalse((self.root / 'tampered-long').exists())
+
     def test_unreviewed_route_cannot_be_saved_as_a_confirmed_case(self):
         data = self.route.status()
         data['outcome'] = 'unverified'

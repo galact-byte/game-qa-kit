@@ -9,7 +9,7 @@ import uuid
 
 from . import admission, branch_queue, route_suite as definitions
 from .route_report import _text
-from .sessions import read_json, write_json, write_text
+from .sessions import read_json_document, write_json, write_text
 
 FINAL = {'completed', 'cancelled', 'blocked', 'interrupted_unverified'}
 
@@ -74,7 +74,7 @@ def _check_report_images(data, root):
 
 def read_report(directory):
     root = definitions.path(directory)
-    data = read_json(definitions.path(root / 'summary.json'))
+    data = read_json_document(definitions.path(root / 'summary.json'))
     if data.get('schema_version') != 1 or not isinstance(data.get('cases'), list):
         raise ValueError('不支持的套件结果版本')
     definition = definitions.load_suite(root / 'definition')
@@ -163,9 +163,9 @@ class SuiteRun:
     def _flush(self):
         try:
             admission.no_links(self.root)
-            write_json(self.root / 'summary.json', self.data)
+            write_json(self.root / 'summary.json', self.data, shared_readers=True)
             from .suite_report import render
-            write_text(self.root / 'report.html', render(self.data, self.root))
+            write_text(self.root / 'report.html', render(self.data, self.root), shared_readers=True)
         except Exception:
             self._stop_mode = 'blocked'
             if self.data:
@@ -191,8 +191,9 @@ class SuiteRun:
         branch = self.plan['batch']['branches'][self._index]
         payload = dict(schema_version=1, branches=[branch], max_active=1,
                        report_directory=str(self.root / 'queue' / branch['id']))
-        self._queue = branch_queue.BatchQueue(peer_factory=self._factory)
-        self._queue.start(definitions._seal(payload), confirm=True)
+        queue = branch_queue.BatchQueue(peer_factory=self._factory)
+        queue.start(definitions._seal(payload), confirm=True)
+        self._queue = queue
         self.data['cases'][self._index]['state'] = 'starting'
 
     def _poll(self):

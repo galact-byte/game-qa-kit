@@ -19,6 +19,7 @@ init -990 python:
                 raise Exception("GameQA requires an explicit session and absolute bridge directory")
             if tuple(renpy.version_tuple[:4]) != (8, 3, 2, 24090902):
                 raise Exception("GameQA RenPy runtime has not been validated")
+            self.mute_audio()
             self.pid = _gq_os.getpid()
             self.exe = _gq_os.path.realpath(_gq_sys.executable)
             self.paused = True
@@ -40,6 +41,24 @@ init -990 python:
             renpy.test.testexecution.execute = self.after_draw
             config.periodic_callbacks.append(self.pump)
             _gq_threading.Thread(target=self.watchdog, name="gameqa-renpy-watchdog", daemon=True).start()
+
+        def mute_audio(self):
+            from renpy.audio import renpysound
+            original_volume = renpysound.set_volume
+
+            def set_volume(number, volume):
+                return original_volume(number, 0.0)
+
+            def silent_playback(original):
+                def play(number, *args, **kwargs):
+                    # 满音量时引擎可能跳过增益写入，首次播放前也必须归零。
+                    set_volume(number, 0.0)
+                    return original(number, *args, **kwargs)
+                return play
+
+            renpysound.set_volume = set_volume
+            renpysound.play = silent_playback(renpysound.play)
+            renpysound.queue = silent_playback(renpysound.queue)
 
         def entered_label(self, name, abnormal):
             # 引擎自身的图形启动检查先绘制黑场；只在项目入口后开始观察。
@@ -96,7 +115,7 @@ init -990 python:
             return dict(protocol=2, session_id=self.session, pid=self.pid, exe_path=self.exe,
                 updated_at=_gq_time.time(), paused=self.paused,
                 capabilities=["move", "confirm", "cancel", "wait"] if self.seq and not self.fault else [],
-                timing_mode="duration_ms", pause_scope="input", simulation_pause=False,
+                timing_mode="duration_ms", pause_scope="input", simulation_pause=False, audio_muted=True,
                 observation_seq=self.seq, max_duration_ms=1000, buttons=list(self.keys),
                 held=[self.held] if self.held else [], pause_id=self.pause_id,
                 observation_screenshot=self.observation, error=self.fault, observation_error=self.observation_error)

@@ -106,7 +106,18 @@ class RpgMakerSession:
             after = {path: recipe.manifest(path) for path in before}
             write_json(self.root / 'external-after.json', after)
             external_ok = after == before
-        safe = exited and release is not False and source_ok and runtime_source_ok and external_ok
+        checkpoint_ok = True
+        if self.plan.get('checkpoint') is not None:
+            checkpoint_ok = False
+            try:
+                after = recipe.checkpoint_snapshot(self.plan['checkpoint']['directory'],
+                    engine=self.plan['engine'], source=self.plan['source'], artifacts=self.plan['artifacts'])
+            except (OSError, ValueError) as exc:
+                after = {'error': str(exc)}
+            write_json(self.root / 'checkpoint-after.json', after)
+            if (self.root / 'checkpoint-before.json').exists():
+                checkpoint_ok = after == read_json(self.root / 'checkpoint-before.json')
+        safe = exited and release is not False and source_ok and runtime_source_ok and external_ok and checkpoint_ok
         runtime = self.root / 'runtime'
         retained = runtime.exists()
         changed = []
@@ -123,5 +134,7 @@ class RpgMakerSession:
                   'release_confirmed': release, 'release_error': release_error, 'source_unchanged': source_ok,
                   'runtime_source_unchanged': runtime_source_ok, 'external_unchanged': external_ok,
                   'runtime_retained': retained, 'runtime_changed': changed[:20]}
+        if self.plan.get('checkpoint') is not None:
+            result['checkpoint_unchanged'] = checkpoint_ok
         write_json(self.root / 'cleanup.json', result)
         return result

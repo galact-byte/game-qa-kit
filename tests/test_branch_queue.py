@@ -202,6 +202,19 @@ class BranchQueueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             branch_queue.BatchQueue(peer_factory=self.peer).start(self.queue.plan, confirm=True)
 
+    def test_large_offline_report_keeps_judgment_without_restoring_control(self):
+        self.start(branches=1)
+        note = '逐项复核记录\n' * 10000
+        self.queue.finish('a', outcome='passed', evidence=[self.evidence()], note=note)
+        self.peers[0].stop_confirmed()
+        self.assertEqual(self.queue.status()['state'], 'completed')
+        self.assertGreater((self.root / 'report' / 'summary.json').stat().st_size, 131072)
+        report = branch_queue.read_report(self.root / 'report')
+        self.assertEqual(report['branches'][0]['judgment']['note'], note)
+        self.assertEqual(report['branches'][0]['state'], 'passed')
+        self.assertFalse(report['live'])
+        self.assertFalse(report['can_control'])
+
     def test_evidence_changed_during_cleanup_cannot_count_as_passed(self):
         self.start()
         evidence = self.evidence()

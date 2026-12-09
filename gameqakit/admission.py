@@ -170,13 +170,18 @@ def inspect(path, *, artifacts=None, checkpoint=None):
         result['launch_readiness'] = 'blocked' if result['blockers'] else 'ready'
     if checkpoint is not None:
         try:
-            if result['engine'] != 'rpgmaker_vxace':
-                raise ValueError('unsupported_checkpoint_engine：首版检查点仅接入已登记 VX Ace 工程')
-            from plugins.rgss3.prepare import checkpoint_snapshot
-            result['checkpoint'] = checkpoint_snapshot(checkpoint, source=result['root'], artifacts=artifacts)
+            if result['engine'] == 'rpgmaker_vxace':
+                from plugins.rgss3.prepare import checkpoint_snapshot
+                result['checkpoint'] = checkpoint_snapshot(checkpoint, source=result['root'], artifacts=artifacts)
+            elif result['engine'] in ('rpgmaker_mv', 'rpgmaker_mz'):
+                from plugins.rpgmaker_js.prepare import checkpoint_snapshot
+                result['checkpoint'] = checkpoint_snapshot(checkpoint, engine=result['engine'],
+                    source=result['root'], artifacts=artifacts)
+            else:
+                raise ValueError('unsupported_checkpoint_engine：仅已登记 VX Ace、MV 和 MZ 工程支持检查点')
         except (OSError, ValueError) as exc:
             block('checkpoint_not_ready', str(exc), 'checkpoint',
-                  '选择独立且只含 Save01.rvdata2 至 Save07.rvdata2 的专用测试检查点目录。')
+                  '选择独立测试检查点目录：VX Ace 仅 1—7 号档；MV/MZ 还需对应 global 索引，不带其他文件。')
             result['launch_readiness'] = 'blocked'
     return result
 
@@ -276,6 +281,12 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                                 '加载现有 JavaScript 控制桥；随机产品标识、独立浏览器数据与临时目录',
                                 '初始暂停、松键并取得有效引擎首图；不自动输入',
                                 '结束自有进程并核对原工程、运行时和原浏览器数据；保留新增进度'])
+        if checkpoint is not None:
+            validate_destination(result['checkpoint']['directory'], destination)
+            payload['checkpoint'] = result['checkpoint']
+            payload['data_policy'] = 'checkpoint-sdk-progress-private-nwjs-profile'
+            payload['changes'][0] = '只修改副本：完整登记工程与 NW.js；仅带摘要所列专用测试档及索引，不带原 save 目录'
+            payload['changes'].append('准备时核验并复制检查点后再生成启动基线；不写回检查点或原档，仅接受 1—7 号测试档')
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] == 'rpgmaker_vxace':
         from plugins.rgss3 import prepare as rgss

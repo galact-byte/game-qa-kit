@@ -78,6 +78,7 @@ class RenpyManagedTests(unittest.TestCase):
         self.assertEqual(admission.file_digest(state['screenshot']), state['screenshot_sha256'])
         self.assertFalse((self.destination / 'bridge/request.json').exists())
         self.rpc(client, 'game_bind', directory=state['bridge_directory'], session_id=state['session_id'], confirm=True)
+        self.assertIs(self.rpc(client, 'control_status')['audio_muted'], True)
         self.rpc(client, 'control_resume', command_id='resume', confirm=True)
         return state
 

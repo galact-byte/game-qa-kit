@@ -8,7 +8,7 @@ import threading
 import time
 
 from . import admission
-from .sessions import read_json, write_json
+from .sessions import read_json_document, write_json
 
 TERMINAL = {'passed', 'failed', 'unverified', 'cancelled', 'cleanup_failed', 'interrupted_unverified'}
 WORKER_TERMINAL = {'stopped', 'cancelled', 'failed', 'cleanup_failed'}
@@ -74,7 +74,7 @@ def make_plan(branches, *, max_active, report_directory):
 
 def read_report(directory):
     """磁盘记录只用于查证，不恢复调度或进程停止权。"""
-    report = read_json(_path(directory) / 'summary.json')
+    report = read_json_document(_path(directory) / 'summary.json')
     report.update(live=False, can_control=False)
     for row in report['branches']:
         if row['state'] not in TERMINAL:

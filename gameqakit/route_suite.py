@@ -10,7 +10,7 @@ import uuid
 from . import admission
 from .control import _ACTION_FIELDS, _BUTTONS, _OPTIONAL_BUTTONS
 from .route_report import _text
-from .sessions import read_json, write_json
+from .sessions import read_json_document, write_json
 
 
 def path(value):
@@ -134,7 +134,7 @@ def _unseal(value):
 
 def save_case(report, destination, *, name, start, engine):
     report, destination = path(report), path(destination)
-    data = read_json(report)
+    data = read_json_document(report)
     if data.get('state') != 'finished' or data.get('outcome') != 'passed' or not data.get('steps'):
         raise ValueError('只能保存已复核通过且有实际步骤的路线')
     case = dict(schema_version=1, case_id=uuid.uuid4().hex, name=_text(name, '用例名称', 200),
@@ -173,7 +173,7 @@ def _write_package(destination, filename, data, copies):
 
 def read_case(directory):
     root = path(directory)
-    case = _unseal(read_json(path(root / 'case.json')))
+    case = _unseal(read_json_document(path(root / 'case.json')))
     return validate_case(case, root)
 
 
@@ -202,7 +202,7 @@ def save_suite(cases, destination, *, name):
 
 def load_suite(directory):
     root = path(directory)
-    data = _unseal(read_json(path(root / 'suite.json')))
+    data = _unseal(read_json_document(path(root / 'suite.json')))
     if data.get('schema_version') != 1:
         raise ValueError('不支持的套件版本')
     _id(data['suite_id'])

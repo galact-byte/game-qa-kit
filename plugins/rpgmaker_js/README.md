@@ -10,6 +10,12 @@
 
 准备摘要存完整清单的 SHA-256，而逐文件清单留在会话内，避免大工程的准备请求超过控制文件上限；摘要变化仍拒绝。初始状态保持暂停与松键，仅允许引擎自然初始化到标题并导出有效首图，不自动开始游戏。
 
+## 专用检查点（尚未发布）
+
+源码的现有 GUI、CLI、MCP 与多分支计划可选择专用检查点目录，从同一个测试进度准备不同副本。MV 接受 `file1.rpgsave`—`file7.rpgsave` 与必需的 `global.rpgsave`；MZ 接受 `file1.rmmzsave`—`file7.rmmzsave` 与必需的 `global.rmmzsave`，各须至少一个测试档。索引与存档须来自相同工程的同组测试进度。工具不解析、修复或转换存档内容；文件摘要通过不保证内容可读。
+
+自动档、保留槽、配置、备份、子目录、链接、跨格式文件及输入／输出路径重叠均拒绝。计划记录检查点逐文件摘要，准备前重验并确认复制结果；副本 `runtime/app/save/` 中的存档和索引一起进入启动基线。复制失败或封存前数据变化不产生可启动基线，保留失败目录。停止时再核对输入检查点；改动或删除时返回 `cleanup_failed` 并保留副本；各分支的新进度不写回检查点或原工程。实际读档仍走游戏菜单，不自动选择槽位。
+
 ## 默认静音
 
 受管桥在游戏初始化前将 BGM、BGS、ME、SE（含静态音效缓存）的输出音量固定为 0，视频音量入口同样固定为 0；游戏内事件再次设置音量仍保持静音。游戏音量配置、音高、声像和正常播放流程保留，状态中的 `audio_muted: true` 表示本实例已安装该策略。未启用桥时不安装音频钩子，不影响手玩实例或系统音量。
@@ -31,7 +37,7 @@ MV 1.6.1／MZ 1.8.0 SDK 工程已在登记 NW.js 运行时分别核对上述五�
 ## 回归
 
 ```bash
-python -X utf8 -W error::ResourceWarning -m unittest tests.test_rpgmaker_admission tests.test_admission_gui tests.test_game_worker tests.test_game_session -v
+python -X utf8 -W error::ResourceWarning -m unittest tests.test_rpgmaker_admission tests.test_rpgmaker_checkpoint tests.test_admission_gui tests.test_game_worker tests.test_game_session -v
 node --test tests/rpgmaker_bridge.test.js
 ```
 

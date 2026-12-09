@@ -70,9 +70,10 @@ class AdmissionDialog(QDialog):
             field.textChanged.connect(self._invalidate)
         self.qa_root.setPlaceholderText('选择专门保存测试副本与证据的位置')
         self.artifacts.setPlaceholderText('已有 native-host.exe 与 native-input.dll 所在目录')
-        self.checkpoint.setPlaceholderText('可选：VX Ace 专用 1—7 号测试档目录；留空不导入')
-        self.checkpoint.setToolTip('选择独立检查点目录，仅导入 Save01.rvdata2 至 Save07.rvdata2。'
-                                   '不会写回检查点或原游戏；含 9 号档等额外文件时拒绝导入。')
+        self.checkpoint.setPlaceholderText('可选：VX Ace / MV / MZ 专用测试档目录；留空不导入')
+        self.checkpoint.setToolTip('仅已登记工程；VX Ace 使用 Save01.rvdata2 至 Save07.rvdata2。'
+                                   'MV / MZ 使用 file1 至 file7 及同格式 global 索引。'
+                                   '不会写回检查点或原游戏；自动档、保留槽等额外文件拒绝导入。')
         self.source.textChanged.connect(self.checkpoint.clear)
         layout.addLayout(form)
         existing = QHBoxLayout()

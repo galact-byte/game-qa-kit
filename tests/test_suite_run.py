@@ -2,13 +2,14 @@
 import copy
 import importlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
 import unittest
 from unittest import mock
 
-from gameqakit import admission, route_suite
+from gameqakit import admission, route_suite, sessions
 from gameqakit.game_session import Binding
 from gameqakit.route_report import RouteRun
 from gameqakit.sessions import write_json
@@ -138,6 +139,20 @@ class SuiteRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run.start(plan, confirm=False)
         self.assertEqual(self.peers, [])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows 共享报告读者')
+    def test_cancel_publishes_new_reports_while_shared_readers_keep_the_old_versions(self):
+        self.start()
+        summary = self.root / 'run' / 'summary.json'
+        html = self.root / 'run' / 'report.html'
+        previous = json.loads(summary.read_text(encoding='utf-8'))
+        previous_html = html.read_bytes()
+        with sessions.open_shared(summary) as json_reader, sessions.open_shared(html) as html_reader:
+            self.run.cancel()
+            self.assertEqual(json.loads(json_reader.read()), previous)
+            self.assertEqual(html_reader.read(), previous_html)
+            self.assertEqual(json.loads(summary.read_text(encoding='utf-8'))['state'], 'cancelled')
+            self.assertNotEqual(html.read_bytes(), previous_html)
 
     def test_gate_requires_new_review_and_does_not_reuse_old_pass(self):
         self.start()
@@ -302,6 +317,42 @@ class SuiteRunTests(unittest.TestCase):
         self.assertTrue(self.api.read_report(moved)['cases'][0]['cleanup_verified'])
         from gameqakit.suite_run import _check_report_images
         _check_report_images(self.api.read_report(moved), moved)
+
+    def test_large_project_report_can_be_read_and_used_as_baseline_without_relaxing_control_limit(self):
+        cases = [self.root / ('case-' + str(index)) for index in range(3)]
+        for index in range(3, 6):
+            case = self.root / ('case-' + str(index))
+            route_suite.save_case(next((self.bridge.root.parent / 'route-reports').glob('*/report.json')), case,
+                                  name='路线' + str(index), start='新工程初始画面', engine='rpgmaker_vxace')
+            cases.append(case)
+        suite = self.root / 'six-suite'
+        route_suite.save_suite(cases, suite, name='六路线回归')
+        plan = self.api.make_plan(suite, source=self.source, artifacts=self.artifacts,
+                                  directory=self.root / 'run')
+        self.run.start(plan, confirm=True)
+        for _ in range(100):
+            state = self.advance()
+            if state['state'] == 'awaiting_review':
+                gate = state['pending_review']
+                self.run.review(gate['token'], outcome='passed', note='已核验图' * 1000,
+                                screenshot_sha256=gate['current']['sha256'])
+            elif state['state'] == 'completed':
+                break
+            elif state['state'] == 'blocked':
+                self.fail(str(state))
+        else:
+            self.fail('套件未收口')
+        summary = self.root / 'run' / 'summary.json'
+        self.assertGreater(summary.stat().st_size, 131072)
+        recorded = self.api.read_report(self.root / 'run')
+        self.assertEqual(recorded['state'], 'completed')
+        self.assertTrue(all(row['cleanup_verified'] and row['outcome'] == 'passed'
+                            for row in recorded['cases']))
+        self.assertFalse(recorded['can_control'])
+        self.api.make_plan(suite, source=self.source, artifacts=self.artifacts,
+                           directory=self.root / 'next-batch', baseline=self.root / 'run')
+        with self.assertRaisesRegex(ValueError, '128 KiB'):
+            sessions.read_json(summary)
 
     def test_offline_tampered_evidence_does_not_keep_pass(self):
         self.start()

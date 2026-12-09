@@ -54,7 +54,9 @@
 
 启动游戏的 GUI、CLI 或 MCP 连接需要保持运行。其他客户端可以明确连接、观察、暂停并申请唯一动作权，结束游戏仍需回到创建它的入口。后台绑定后，旧桌面输入、存档恢复等旁路会被阻断；解绑或失联也不会自动回退原配置。人工盯屏会话与后台游戏会话分别管理。
 
-`game_inspect` 可选 `checkpoint`：专用测试存档目录，支持已登记 VX Ace SDK 工程及固定 RGSS300 商业归档工程；商业配置保留原配 DLL，仍核对完整工程与脚本摘要。检查通过后，返回的 `plan.checkpoint` 包含目录及逐文件 SHA-256，并计入计划指纹；将完整计划传给 `game_prepare(plan=..., request_id=..., confirm=true)`。确认后输入变化必须重新检查，不能删改计划字段绕过核验。只接受 `Save01.rvdata2` 至 `Save07.rvdata2`，准备时先复制核对再生成启动基线；原档和检查点不回写。目录限制、数据保留与当前范围见[检查点说明](GAME-ADMISSION.md#从专用测试检查点准备实验)。
+`game_inspect` 可选 `checkpoint`：专用测试存档目录，支持已登记 VX Ace SDK 工程及固定 RGSS300 商业归档工程；商业配置保留原配 DLL，仍核对完整工程与脚本摘要。**尚未发布的源码另支持已登记 MV 1.6.1／MZ 1.8.0 SDK 工程，不扩展商业游戏范围。** 检查通过后，返回的 `plan.checkpoint` 包含目录及逐文件 SHA-256，并计入计划指纹；将完整计划传给 `game_prepare(plan=..., request_id=..., confirm=true)`。确认后输入变化必须重新检查，不能删改计划字段绕过核验。
+
+VX Ace 仅接受 `Save01.rvdata2` 至 `Save07.rvdata2`。MV 仅接受 `file1.rpgsave` 至 `file7.rpgsave`，并要求 `global.rpgsave`；MZ 对应 `file1.rmmzsave` 至 `file7.rmmzsave` 与 `global.rmmzsave`。索引须来自同一工程的同一组测试档，不解析或转换内容；自动档、保留槽、额外文件和跨格式文件拒绝导入。准备时先复制核对再生成启动基线；原档和检查点不回写。多个分支可复用同一检查点，但 `destination` 必须各不相同，进入游戏后仍需自行读档。目录限制、数据保留与当前范围见[检查点说明](GAME-ADMISSION.md#从专用测试检查点准备实验)。
 
 ## 多分支排队与结果汇总
 

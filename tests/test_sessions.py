@@ -55,21 +55,23 @@ class AtomicStateTests(unittest.TestCase):
         observed = []
         failures = []
 
-        def hold_read(frame, event, function):
-            if (frame.f_code is sessions.read_text.__code__ and event == 'c_call'
-                    and getattr(function, '__name__', '') == 'read'):
+        from contextlib import contextmanager
+        original_open = sessions.open_shared
+
+        @contextmanager
+        def hold_read(path):
+            with original_open(path) as stream:
                 reading.set()
                 if not release.wait(2):
                     raise TimeoutError('publication did not finish')
+                yield stream
 
         def observe():
-            sys.setprofile(hold_read)
             try:
-                observed.append(sessions.read_json(self.path))
+                with mock.patch.object(sessions, 'open_shared', side_effect=hold_read):
+                    observed.append(sessions.read_json(self.path))
             except Exception as exc:
                 failures.append(exc)
-            finally:
-                sys.setprofile(None)
 
         reader = threading.Thread(target=observe)
         reader.start()
@@ -88,6 +90,54 @@ class AtomicStateTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(observed, [{'sequence': 1}])
         self.assertEqual(sessions.read_json(self.path), {'sequence': 2})
+        self.assertFalse(list(self.path.parent.glob('*.part')))
+
+    def test_control_publication_does_not_select_the_report_replacement_mechanism(self):
+        with mock.patch.object(sessions, 'replace_file', side_effect=AssertionError('report-only replacement')):
+            sessions.write_json(self.path, {'sequence': 2})
+        self.assertEqual(sessions.read_json(self.path), {'sequence': 2})
+
+    def test_report_publication_keeps_shared_reader_on_the_previous_version(self):
+        with sessions.open_shared(self.path) as reader:
+            try:
+                sessions.write_json(self.path, {"sequence": 2}, shared_readers=True)
+            except OSError as exc:
+                self.fail(f"共享读句柄不应阻断新报告发布：{exc}")
+            self.assertEqual(json.loads(reader.read()), {"sequence": 1})
+            self.assertEqual(sessions.read_json(self.path), {"sequence": 2})
+        self.assertFalse(list(self.path.parent.glob("*.part")))
+
+    def test_concurrent_report_publishers_complete_without_corrupting_or_losing_the_file(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def publish_many(number):
+            for index in range(100):
+                sessions.write_json(self.path, {"writer": number, "index": index}, shared_readers=True)
+                self.assertIn(sessions.read_json(self.path)["writer"], (0, 1))
+            return 100
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            try:
+                completed = list(pool.map(publish_many, (0, 1)))
+            except OSError as exc:
+                self.fail(f"并发报告发布不应失败或移走目标文件：{exc}")
+        self.assertEqual(completed, [100, 100])
+        self.assertEqual(sessions.read_json(self.path)["index"], 99)
+        self.assertFalse(list(self.path.parent.glob("*.part")))
+
+    def test_report_retries_temporary_replace_removal_failure(self):
+        with mock.patch.object(sessions, 'replace_file', wraps=sessions.replace_file,
+                               side_effect=[ctypes.WinError(1175), mock.DEFAULT]):
+            sessions.write_json(self.path, {'sequence': 2}, shared_readers=True)
+        self.assertEqual(sessions.read_json(self.path), {'sequence': 2})
+        self.assertFalse(list(self.path.parent.glob('*.part')))
+
+    def test_report_persistent_replace_removal_failure_remains_visible(self):
+        with mock.patch.object(sessions, 'replace_file', side_effect=ctypes.WinError(1175)):
+            with self.assertRaises(OSError) as caught:
+                sessions.write_json(self.path, {'sequence': 2}, shared_readers=True)
+        self.assertEqual(caught.exception.winerror, 1175)
+        self.assertEqual(sessions.read_json(self.path), {'sequence': 1})
         self.assertFalse(list(self.path.parent.glob('*.part')))
 
     def test_short_lived_reader_does_not_break_atomic_status_update(self):
@@ -171,12 +221,14 @@ class StateReadValidationTests(unittest.TestCase):
             sessions.read_text(self.path)
 
     def test_invalid_utf8_and_incomplete_json_still_fail(self):
-        self.path.write_bytes(b'\xff')
-        with self.assertRaises(UnicodeDecodeError):
-            sessions.read_text(self.path)
-        self.path.write_text('{', encoding='utf-8')
-        with self.assertRaises(json.JSONDecodeError):
-            sessions.read_json(self.path)
+        for reader in (sessions.read_json, sessions.read_json_document):
+            with self.subTest(reader=reader.__name__):
+                self.path.write_bytes(b'\xff')
+                with self.assertRaises(UnicodeDecodeError):
+                    reader(self.path)
+                self.path.write_text('{', encoding='utf-8')
+                with self.assertRaises(json.JSONDecodeError):
+                    reader(self.path)
 
 
 class SessionTests(unittest.TestCase):

@@ -16,7 +16,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gameqakit.control_time import validate_payload
 from gameqakit.desktop import DesktopProcess
-from gameqakit.sessions import open_shared
+from gameqakit.sessions import open_shared, replace_file
 
 IDENT = re.compile(r'[A-Za-z0-9_-]{1,64}')
 
@@ -51,17 +51,7 @@ def publish(path, value):
         deadline = time.monotonic() + .1
         while True:
             try:
-                if os.name == 'nt' and path.exists():
-                    # 保持旧读者可读；MoveFileEx 可能因其未关闭的句柄拒绝替换。
-                    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-                    kernel.ReplaceFileW.argtypes = [W.LPCWSTR, W.LPCWSTR, W.LPCWSTR, W.DWORD, W.LPVOID, W.LPVOID]
-                    kernel.ReplaceFileW.restype = W.BOOL
-                    if not kernel.ReplaceFileW(str(path), str(temporary), None, 0, None, None):
-                        error = ctypes.WinError(ctypes.get_last_error())
-                        error.filename = str(path)
-                        raise error
-                else:
-                    temporary.replace(path)
+                replace_file(temporary, path)
                 return
             except OSError as error:
                 # 1175 保留新旧文件原名，可在既有窗口内重试；1176/1177 不保证这一点。

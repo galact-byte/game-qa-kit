@@ -9,6 +9,9 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+
+from tests.renpy_audio_fixture import install_audio_probe
 
 from PIL import Image, ImageChops
 from gameqakit.control import BridgeClient, write_connection
@@ -148,6 +151,74 @@ class RenpyBridgeTests(unittest.TestCase):
             return read_json(self.root / 'fixture.json')
         except (OSError, ValueError):
             return {}
+
+    def audio_probe(self):
+        try:
+            return read_json(self.root / 'audio-probe.json')
+        except (OSError, ValueError):
+            return {}
+
+    def playing_audio(self, phase=None):
+        report = self.audio_probe()
+        positions = report.get('positions', {})
+        if positions and all(value is not None and value > 0 for value in positions.values()):
+            if phase is None or report['phase'] == phase:
+                return report
+        return None
+
+    def assert_silent_audio(self, report):
+        self.assertEqual(report['preferences'], report['expected'])
+        self.assertTrue(report['writes'])
+        self.assertTrue(report['playback'])
+        self.assertTrue(all(item['volume'] == 0.0 for item in report['playback']), report['playback'])
+        for name, number in report['channels'].items():
+            native = report['writes'].get(str(number))
+            self.assertIsNotNone(native, name)
+            self.assertEqual(native['maximum'], 0.0, (name, native))
+        self.assertTrue(all(value is not None and value > 0 for value in report['positions'].values()), report)
+
+    def test_native_audio_is_muted_without_changing_preferences_or_stopping_clock(self):
+        install_audio_probe(self.root)
+        with patch.dict(os.environ, {'SDL_AUDIODRIVER': 'dummy'}):
+            state = self.start()
+        report = self.until(self.playing_audio)
+        self.assert_silent_audio(report)
+        self.assertIs(state.get('audio_muted'), True)
+        self.assertEqual(report['initial'], report['preferences'])
+        before = report['positions']['music']
+        (self.root / 'raise-volume').touch()
+        report = self.until(lambda: self.playing_audio('raised'))
+        self.assert_silent_audio(report)
+        self.assertAlmostEqual(report['channel_volume'], .83)
+        self.assertNotEqual(report['initial'], report['expected'])
+        self.assertGreater(report['positions']['music'], before)
+        (self.root / 'save').touch()
+        self.client.resume()
+        self.client.action('confirm', duration_ms=50)
+        self.client.action('move', direction='right', duration_ms=50)
+        (self.root / 'load').touch()
+        self.client.action('cancel', duration_ms=50)
+        self.assert_silent_audio(self.until(lambda: self.playing_audio('raised')))
+        self.assertIs(self.client.status().get('audio_muted'), True)
+        self.assertFalse(self.fixture()['held'])
+
+    def test_audio_probe_without_bridge_reaches_native_nonzero_gain(self):
+        install_audio_probe(self.root)
+        (self.root / 'game/GameQaBridge.rpy').unlink()
+        self.host = DesktopProcess([str(self.exe), '-E', '-s', '-B',
+            str(Path(RUNTIME).resolve() / 'Eternum.py'), str(self.root),
+            '--savedir', str(self.root / 'saves/main')], cwd=self.root, env={
+                'GAMEQA_FIXTURE_ROOT': str(self.root), 'SDL_AUDIODRIVER': 'dummy',
+                'RENPY_PATH_TO_SAVES': str(self.root / 'saves'),
+                'RENPY_MULTIPERSISTENT': str(self.root / 'multipersistent'),
+                'APPDATA': str(self.root / 'appdata'), 'LOCALAPPDATA': str(self.root / 'localappdata'),
+                'TMP': str(self.root / 'tmp'), 'TEMP': str(self.root / 'tmp')})
+        self.host.__enter__()
+        self.addCleanup(self.host.close)
+        self.host.run()
+        report = self.until(self.playing_audio, timeout=15)
+        self.assertTrue(any(value['maximum'] > 0 for value in report['writes'].values()), report)
+        self.assertEqual(report['initial'], report['preferences'])
 
     def test_starts_paused_with_actual_preview_and_time_semantics(self):
         state = self.start()

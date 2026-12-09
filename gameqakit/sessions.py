@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import subprocess
 import sys
 import time
@@ -11,13 +12,34 @@ from datetime import datetime
 from pathlib import Path
 
 _CHILDREN = {}
+_REPLACE_LOCK = threading.Lock()
 
 
-def write_json(path, value):
-    write_text(path, json.dumps(value, ensure_ascii=False, indent=2))
+def write_json(path, value, *, shared_readers=False):
+    write_text(path, json.dumps(value, ensure_ascii=False, indent=2), shared_readers=shared_readers)
 
 
-def write_text(path, value):
+def replace_file(temporary, path):
+    # 同进程替换串行化，避免 ReplaceFileW 的多步重命名互相交错。
+    with _REPLACE_LOCK:
+        if os.name == 'nt' and Path(path).exists():
+            import ctypes
+            from ctypes import wintypes as W
+            # 保持共享读者的旧版本可读；MoveFileEx 对未关闭的目标句柄可能拒绝替换。
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.ReplaceFileW.argtypes = [W.LPCWSTR, W.LPCWSTR, W.LPCWSTR, W.DWORD, W.LPVOID, W.LPVOID]
+            kernel.ReplaceFileW.restype = W.BOOL
+            if not kernel.ReplaceFileW(str(path), str(temporary), None, 0, None, None):
+                error = ctypes.WinError(ctypes.get_last_error())
+                error.filename = str(path)
+                raise error
+        else:
+            os.replace(temporary, path)
+
+
+def write_text(path, value, *, shared_readers=False):
+    # 报告可允许短暂的路径空缺；租约等控制文件必须保留默认替换机制。
+    replacement = replace_file if shared_readers else os.replace
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=path.parent)
@@ -28,10 +50,13 @@ def write_text(path, value):
         deadline = time.monotonic() + 0.25
         while True:
             try:
-                os.replace(temporary, path)
+                replacement(temporary, path)
                 break
-            except PermissionError:
-                if os.name != "nt" or time.monotonic() >= deadline:
+            except OSError as error:
+                # 1175 保留新旧文件原名；1176/1177 不保证这一点，不能重试。
+                retryable = (isinstance(error, PermissionError) or
+                             shared_readers and getattr(error, 'winerror', None) == 1175)
+                if not retryable or os.name != "nt" or time.monotonic() >= deadline:
                     raise
                 time.sleep(0.01)
     finally:
@@ -100,13 +125,13 @@ def open_shared(path):
     return os.fdopen(fd, 'rb')
 
 
-def read_text(path):
+def _read_text(path, limit):
     deadline = time.monotonic() + 0.25
     while True:
         try:
             with open_shared(path) as stream:
-                body = stream.read(131073)
-            if len(body) > 131072:
+                body = stream.read() if limit is None else stream.read(limit + 1)
+            if limit is not None and len(body) > limit:
                 raise ValueError('会话控制文件超过 128 KiB')
             return body.decode('utf-8')
         except (PermissionError, FileNotFoundError):
@@ -116,8 +141,17 @@ def read_text(path):
             time.sleep(0.005)
 
 
+def read_text(path):
+    return _read_text(path, 131072)
+
+
 def read_json(path):
     return json.loads(read_text(path))
+
+
+def read_json_document(path):
+    """读取本地报告或定义；不把可增长的文档当作限长控制消息。"""
+    return json.loads(_read_text(path, None))
 
 
 def _read(path):
