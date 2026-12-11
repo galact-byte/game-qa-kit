@@ -81,6 +81,9 @@ class FlashManagedTests(unittest.TestCase):
     def test_right_input_observed_and_released_then_stop(self):
         with self.connect() as client:
             ready = self.ready(client)
+            audio = self.rpc(client, 'control_status', directory=str(self.bridge))
+            self.assertIs(audio.get('audio_muted'), True)
+            self.assertEqual(audio.get('audio_policy'), 'chromium-mute-audio')
             with Image.open(ready['screenshot']) as shot:
                 self.assertEqual(shot.convert('RGB').getpixel((48, 110)), (80, 240, 100))
             action = self.rpc(client, 'control_action', directory=str(self.bridge), action='move', direction='right',

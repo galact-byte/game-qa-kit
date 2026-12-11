@@ -1,7 +1,7 @@
 # PyInstaller onedir：两个入口共用同一份依赖，便于便携使用与故障定位。
 from pathlib import Path
 import sys
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent
 analysis = Analysis(
@@ -13,6 +13,7 @@ analysis = Analysis(
           + [(str(ROOT / 'LICENSE'), 'licenses/game-qa-kit'),
            (str(Path(sys.base_prefix) / 'LICENSE.txt'), 'licenses/Python'),
            (str(ROOT / 'tools/licenses'), 'licenses/open-source')]
+          + collect_data_files('UnityPy')
           + copy_metadata('Pillow') + copy_metadata('PyQt6') + copy_metadata('PyQt6-Qt6')
           + copy_metadata('PyQt6-sip') + copy_metadata('rubymarshal') + copy_metadata('pyinstaller'),
     hiddenimports=collect_submodules('gameqakit') + collect_submodules('plugins'),

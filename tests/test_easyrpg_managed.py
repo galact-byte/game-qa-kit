@@ -113,7 +113,7 @@ class EasyRpgManagedTests(unittest.TestCase):
         finished = threading.Event()
 
         def observe_foreground():
-            previous = None
+            previous = object()
             while not finished.is_set():
                 hwnd = u.GetForegroundWindow()
                 if hwnd != previous:
@@ -158,6 +158,34 @@ class EasyRpgManagedTests(unittest.TestCase):
         finish_observation()
         self.assertTrue(foreground)
         self.assertFalse(any(event['owned'] for event in foreground), foreground)
+
+    def test_audio_disabled_launch_policy_is_visible_through_real_mcp(self):
+        with self.connect() as client:
+            ready = self.ready(client)
+            process = psutil.Process(ready['pid'])
+            identity = (process.pid, process.create_time(), process.exe())
+            arguments = process.cmdline()
+            self.assertIn('--no-audio', arguments[1:])
+            before = self.rpc(client, 'control_status', directory=str(self.bridge))
+            self.assertTrue(before['connected'], before)
+            self.assertIs(before['audio_disabled_by_launch'], True)
+            result = self.move(client, 'audio-policy-move', 100)
+            self.assertTrue(result['press_consumed'] and result['release_consumed'], result)
+            self.rpc(client, 'control_pause', directory=str(self.bridge))
+            def paused():
+                state = self.rpc(client, 'control_status', directory=str(self.bridge))
+                return state if state.get('paused') and state.get('held') == [] else None
+            after = until(paused, seconds=2)
+            self.assertTrue(after['connected'], after)
+            self.assertIs(after['audio_disabled_by_launch'], True)
+            self.assertGreater(after['target_frame'], before['target_frame'])
+            self.assertEqual((process.pid, process.create_time(), process.exe()), identity)
+            write_json(self.root / 'audio-launch-policy.json', dict(
+                pid=identity[0], created=identity[1], exe=identity[2], argv=arguments,
+                before=before, after=after,
+                verification_scope='launch policy, not hardware capture or audible playback'))
+            self.stop(client)
+        self.assert_reaped(ready, client)
 
     def test_pause_requires_target_ack_then_resume_accepts_a_new_command(self):
         with self.connect() as client:

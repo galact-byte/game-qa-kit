@@ -47,6 +47,8 @@ python plugins/unity/build.py --game-root "<IL2CPP 测试副本>" --il2cpp --out
 
 主程序“AI 后台接入”、CLI 与 MCP 的 `game_*` 工具已迁入已登记哈希的《Taimashi》Unity 2020.3.7f1 Mono／旧 Input 构建与《OmaNeko-Seikatsu》Unity 6000.4.3f1 Mono／Input System 1.19 构建，操作顺序见[游戏接入说明](../../docs/GAME-ADMISSION.md)。固定 Rewired 构建已完成正式桥的标题、难度、新游戏加载、剧情点击、Qt 当前预览及退出整链；加载期间使用下述固定 10 秒的暂停观察。IL2CPP／新输入固定构建的正式受管菜单／剧情整链也已通过；两者均不据此扩大到存读档、商业位移、其他构建或长期稳定性。
 
+尚未发布的源码另提供 Unity 2020.3.7f1 Mono／旧 Input 固定自写空白场景的独立受管入口，使用相同的只读检查、确认准备、启动和绑定流程。该入口按 `authored-mono-2020.json` 核验完整源目录的 135 份文件摘要，额外或变更文件均拒绝；不接受任意改名的程序，也不扩大上述商业构建范围。终版源码与 Windows 冻结 MCP 已分别完成正常、取消、篡改三案例，5 类动作、暂停松键、退出及两链逐像素一致画面均已核对。自写场景与各商业构建分别登记，运行库、桥和加载器仍需从已核查的本地材料准备。
+
 已有组件目录须采用以下结构，桥用本项目当前源码和该游戏的程序集构建，加载器与 BepInEx 核心须使用原已核查材料，不自动下载：
 
 ```text
@@ -60,6 +62,8 @@ python plugins/unity/build.py --game-root "<IL2CPP 测试副本>" --il2cpp --out
 Mono Rewired 固定构建改用 32 位 Doorstop，并在同一层提供 `GameQaRewired.dll`。IL2CPP 固定构建使用另一个独立组件目录：同层放 `GameQaBridge.dll`、`GameQaInputSystem.dll` 与 64 位 `winhttp.dll`，并包含 `BepInEx/core/`、`BepInEx/interop/`、`BepInEx/unity-libs/` 和 `dotnet/`；全部离线文件摘要进入准备指纹，互操作自动更新关闭。不把 Mono 和 IL2CPP 的桥或运行库混用。
 
 入口只读核对程序、全部托管程序集或已登记 IL2CPP 原生组件与已选依赖摘要；仅修改 QA 副本的产品标识及已核查的启动设置，按构建排除原 `SaveData` 和旧插件。Rewired 固定构建例外复制 `SaveData`／`OtherConfigData`，保留原进度及首次初始化标记，避免缺失标记时触发 EpicPrefs 初始化异常；本次复制范围会在操作摘要披露。旧 Input 构建解析 PlayerSettings 修改标识；固定 Unity 6／IL2CPP 构建仅在 PlayerSettings 原始字节内唯一匹配并等长替换已核查的公司／产品标识，重复或缺失标记即拒绝准备；固定 Unity 6 构建启动使用已验 D3D11 参数。随机公司标识的 LocalLow 目录通过私有目录联接指向本次会话的 `persistent/`；结束先确认松键再回收自有目标，核对原目录、原存档与 PlayerPrefs 并移除本次联接。运行副本产生缓存或其他变化时保留现场，不自动删除新进度。退出核对完整读取文件摘要清单，控制文件的 128 KiB 上限保持。
+
+新建受管副本默认将 Unity `AudioManager.m_Volume` 的启动值设为零，不修改原游戏或系统音量；音频引擎启用状态、采样率、缓冲区等其他设置保持。缺失、重复或音量值无效的 AudioManager 会拒绝准备。此策略只设置启动默认值：游戏后续主动修改 `AudioListener.volume`、忽略监听器音量的音源及 FMOD／Wwise 等独立音频系统不在保证范围内，不等同于持续静音或音频隔离。真实音频与输入联合验证范围为 Unity 2020.3.7f1 Mono 旧输入自写空白场景，源码与终版冻结 MCP 均已完成受管链；其他固定组合仅验证准备路径。
 
 桥在输入初始暂停时也于帧绘制结束后导出首图及观察图，更新 `observation_seq`；此操作不恢复输入，不暂停整个 Unity 仿真。取图失败会使绑定失效，worker 记录具体原因并收尾；无法取得松键确认时记为未确认，目标已退出不能代替确认。
 

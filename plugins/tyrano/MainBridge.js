@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const now = () => Number(process.hrtime.bigint() / BigInt(1000000));
 const session = process.env.GAMEQAKIT_SESSION_ID;
 const directory = process.env.GAMEQAKIT_BRIDGE_DIR;
-const identity = {protocol: 2, session_id: session, pid: process.pid, exe_path: process.execPath};
+const identity = {protocol: 2, engine: 'tyranoscript', session_id: session, pid: process.pid, exe_path: process.execPath};
 
 function configure(app) {
     if (process.versions.electron !== '7.1.2' || !session || !path.isAbsolute(directory || '')) {
@@ -65,6 +65,7 @@ class MainBridge {
                 || meta.engine !== 'tyranoscript' || !samePath(meta.exe_path, process.execPath)) {
             throw new Error('Connection does not match this process and session');
         }
+        win.webContents.setAudioMuted(true);
         this.paused = true;
         this.pauseId = '';
         this.fault = '';
@@ -111,7 +112,7 @@ class MainBridge {
             observation_error: this.observationError || null,
             capabilities: this.seq && !this.fault ? ['confirm', 'wait'] : [], buttons: ['ok'],
             max_duration_ms: 1000, timing_mode: 'duration_ms', pause_scope: 'input',
-            simulation_pause: false, observation_seq: this.seq,
+            simulation_pause: false, audio_muted: this.win.webContents.isAudioMuted(), observation_seq: this.seq,
             observation_screenshot: this.observation, held: this.held ? ['ok'] : []});
     }
     status() { json('status', this.state()); }

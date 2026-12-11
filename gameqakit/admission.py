@@ -254,14 +254,15 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
         from plugins.unity import prepare as unity
         profile = unity.build_profile(source)
         copied_progress = profile['input_backend'] == 'rewired'
-        payload = dict(schema_version=1, backend=profile['backend'], source=str(source),
+        payload = dict(schema_version=1, backend=profile['backend'], unity_profile=profile['profile_id'], source=str(source),
                        destination=str(destination), artifacts=str(artifacts),
                        source_digests=unity.source_digests(source),
                        artifact_digests=unity.artifact_digests(artifacts, input_system=profile['input_backend'] == 'input_system',
                                                             rewired=profile['input_backend'] == 'rewired',
                                                             il2cpp=result['engine'] == 'unity_il2cpp'),
                        data_policy='copied-unity-progress-private-identity' if copied_progress else 'blank-unity-identity-preserve-progress', desktop='private',
-                       changes=[('只修改副本：复制 SaveData 和 OtherConfigData 以保留初始化及原进度，原目录只读' if copied_progress
+                       changes=[('固定自写场景：只修改副本的独立产品标识、后台运行、窗口化及启动默认音量，加载已登记的输入与音频夹具' if profile.get('fixture_plugins')
+                                 else '只修改副本：复制 SaveData 和 OtherConfigData 以保留初始化及原进度，原目录只读' if copied_progress
                                  else '只修改副本：独立产品标识、后台运行和窗口化设置，不带原 SaveData 和插件'),
                                 ('加载 IL2CPP 输入桥、BepInEx 6、匹配的 Doorstop 及已核查离线运行库，不自动更新互操作程序集' if result['engine'] == 'unity_il2cpp'
                                  else '加载所选 Unity 输入后端桥、BepInEx 5 和匹配的 Doorstop；不自动输入'),

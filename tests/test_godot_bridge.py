@@ -19,7 +19,8 @@ BRIDGE = Path(__file__).resolve().parents[1] / 'plugins/godot/GameQaBridge.gd'
 RUNTIME = os.environ.get('GAMEQAKIT_TEST_GODOT', '')
 
 
-def fixture_pack(path, *, black=False, bright_speck=False, no_focus=False, render_control=False, native_opengl=False):
+def fixture_pack(path, *, black=False, bright_speck=False, no_focus=False, render_control=False, native_opengl=False,
+                 audio_probe=False):
     """自写场景以真实 Input 查询移动方块，不替桥生成动作或回执。"""
     files = {
         '.godot/global_script_class_cache.cfg': b'list=[]\n',
@@ -95,6 +96,41 @@ func _process(_delta):
 ''' % ('true' if black else 'false', 'true' if black else 'false',
        'true' if black else 'false', 'true' if bright_speck else 'false')).encode(),
     }
+    if audio_probe:
+        files['main.gd'] = files['main.gd'].replace(b'func _ready():\n', b'''var audio: AudioStreamPlayer
+var audio_restarts = 0
+func _ready():
+    audio = AudioStreamPlayer.new()
+    var wave = AudioStreamWAV.new()
+    wave.format = AudioStreamWAV.FORMAT_8_BITS
+    wave.mix_rate = 11025
+    var samples = PackedByteArray()
+    samples.resize(11025 * 16)
+    for index in range(samples.size()):
+        samples[index] = 112 if index % 2 else 144
+    wave.data = samples
+    wave.loop_mode = AudioStreamWAV.LOOP_FORWARD
+    wave.loop_end = samples.size()
+    audio.stream = wave
+    audio.volume_db = -30
+    add_child(audio)
+    # Never send the test signal to a real output device, including a broken launch path.
+    if AudioServer.get_driver_name() == "Dummy":
+        audio.play()
+''').replace(b'func _process(_delta):\n', b'''func _process(_delta):
+    if audio_restarts == 0 and FileAccess.file_exists(OS.get_environment("GAMEQA_FIXTURE_STATE") + ".restart-audio"):
+        AudioServer.set_bus_mute(0, false)
+        AudioServer.set_bus_volume_db(0, 6)
+        audio.volume_db = 6
+        audio.stream = audio.stream.duplicate()
+        if AudioServer.get_driver_name() == "Dummy":
+            audio.play()
+        audio_restarts += 1
+''').replace(b'        "clicks": clicks, "confirms": confirms,\n', b'''        "clicks": clicks, "confirms": confirms,
+        "audio_driver": AudioServer.get_driver_name(), "audio_playing": audio.playing,
+        "playback_position": audio.get_playback_position(), "audio_restarts": audio_restarts,
+        "master_muted": AudioServer.is_bus_mute(0), "master_volume_db": AudioServer.get_bus_volume_db(0),
+''')
     if render_control:
         files['main.gd'] = files['main.gd'].replace(b'func _process(_delta):\n', b'''func _process(_delta):
     if FileAccess.file_exists(OS.get_environment("GAMEQA_FIXTURE_STATE") + ".no-auto-draw"):
@@ -140,12 +176,13 @@ class GodotBridgeTests(unittest.TestCase):
         for name in ('tmp', 'appdata', 'localappdata'):
             (self.root / name).mkdir()
 
-    def start(self, *, black=False, bright_speck=False, wrong_session=False, render_control=False):
+    def start(self, *, black=False, bright_speck=False, wrong_session=False, render_control=False,
+              audio_probe=False, audio_driver='Dummy'):
         from gameqakit.desktop import DesktopProcess
         fixture_pack(self.root / 'fixture.pck', black=black, bright_speck=bright_speck,
-                     render_control=render_control, native_opengl=True)
+                     render_control=render_control, native_opengl=True, audio_probe=audio_probe)
         self.host = DesktopProcess([str(self.exe), '--main-pack', str(self.root / 'fixture.pck'),
-            '--script', str(BRIDGE), '--audio-driver', 'Dummy', '--max-fps', '60',
+            '--script', str(BRIDGE), *(['--audio-driver', audio_driver] if audio_driver else []), '--max-fps', '60',
             '--log-file', str(self.root / 'godot.log')], cwd=self.root, env={
                 'GAMEQAKIT_BRIDGE_DIR': str(self.directory), 'GAMEQAKIT_SESSION_ID': 'fixture-session',
                 'GAMEQA_FIXTURE_STATE': str(self.root / 'fixture-state.json'),
@@ -189,6 +226,56 @@ class GodotBridgeTests(unittest.TestCase):
         self.assertTrue(Path(self.fixture()['user_data_dir']).is_relative_to(self.root))
         with Image.open(self.directory / state['observation_screenshot']) as shot:
             self.assertEqual(shot.getpixel((65, 105))[:3], (255, 128, 32))
+
+    def test_dummy_audio_driver_is_reported_without_relying_on_master_mute(self):
+        self.start(audio_probe=True)
+        self.until(lambda: self.fixture().get('audio_playing'))
+        native = self.fixture()
+        self.assertEqual(native['audio_driver'], 'Dummy')
+        self.assertFalse(native['master_muted'])
+        state = self.client.status()
+        self.assertEqual(state['audio_driver'], 'Dummy')
+        self.assertIs(state['audio_muted'], True)
+        (self.root / 'audio-probe.json').write_text(
+            json.dumps({'native': native, 'bridge': state}, indent=2), encoding='utf-8')
+
+    def test_dummy_audio_keeps_playing_after_volume_raise_and_stream_reload(self):
+        self.start(audio_probe=True)
+        self.until(lambda: self.fixture().get('audio_playing'))
+        initial = self.fixture()
+        self.client.resume(command_id='resume')
+        self.client.action('wait', frames=12, command_id='playing')
+        playing = self.fixture()
+        self.assertGreater(playing['playback_position'], initial['playback_position'])
+        (self.root / 'fixture-state.json.restart-audio').touch()
+        self.until(lambda: self.fixture().get('audio_restarts') == 1)
+        self.client.action('wait', frames=12, command_id='reloaded')
+        reloaded = self.fixture()
+        self.assertTrue(reloaded['audio_playing'])
+        self.assertGreater(reloaded['playback_position'], 0)
+        self.assertAlmostEqual(reloaded['master_volume_db'], 6, places=4)
+        self.assertFalse(reloaded['master_muted'])
+        self.assertEqual(reloaded['audio_driver'], 'Dummy')
+        state = self.client.status()
+        self.assertIs(state['audio_muted'], True)
+        self.assertEqual(state['audio_driver'], 'Dummy')
+        self.assertGreater(state['frame'], 24)
+        (self.root / 'audio-probe.json').write_text(json.dumps(
+            {'initial': initial, 'playing': playing, 'reloaded': reloaded, 'bridge': state}, indent=2),
+            encoding='utf-8')
+
+    def test_non_dummy_audio_driver_is_not_reported_as_muted(self):
+        self.start(audio_probe=True, audio_driver=None)
+        self.until(lambda: 'audio_driver' in self.fixture())
+        native = self.fixture()
+        if native['audio_driver'] == 'Dummy':
+            self.skipTest('本机默认音频驱动回退 Dummy，未覆盖非 Dummy 分支')
+        self.assertFalse(native['audio_playing'])
+        state = self.client.status()
+        self.assertEqual(state['audio_driver'], native['audio_driver'])
+        self.assertIs(state['audio_muted'], False)
+        (self.root / 'audio-probe.json').write_text(
+            json.dumps({'native': native, 'bridge': state}, indent=2), encoding='utf-8')
 
     def test_input_moves_actual_scene_and_releases_before_receipt(self):
         self.start()

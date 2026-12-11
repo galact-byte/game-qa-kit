@@ -177,6 +177,13 @@ class RenpyBridgeTests(unittest.TestCase):
             self.assertEqual(native['maximum'], 0.0, (name, native))
         self.assertTrue(all(value is not None and value > 0 for value in report['positions'].values()), report)
 
+    def test_control_status_declares_native_engine_for_route_validation(self):
+        state = self.start()
+        self.assertEqual(state.get('engine'), 'renpy')
+        self.client.resume()
+        self.client.action('wait', duration_ms=50)
+        self.assertEqual(self.client.status().get('engine'), 'renpy')
+
     def test_native_audio_is_muted_without_changing_preferences_or_stopping_clock(self):
         install_audio_probe(self.root)
         with patch.dict(os.environ, {'SDL_AUDIODRIVER': 'dummy'}):

@@ -103,6 +103,8 @@ class GodotManagedMcpTests(unittest.TestCase):
         state = self.await_state(client, 'ready_paused')
         self.assertTrue(state['paused'])
         self.assertEqual(state['held'], [])
+        self.assertEqual(state['audio_driver'], 'Dummy')
+        self.assertIs(state['audio_muted'], True)
         self.assertEqual(admission.file_digest(state['screenshot']), state['screenshot_sha256'])
         self.assertFalse((self.session / 'bridge/requests').exists())
         self.assertEqual(read_json(self.session / 'fixture-state.json')['confirms'], 0)
@@ -125,6 +127,9 @@ class GodotManagedMcpTests(unittest.TestCase):
             actual = read_json(self.session / 'fixture-state.json')
             self.assertEqual(actual['x'], 100)
             self.assertFalse(actual['right_pressed'])
+            audio = self.rpc(client, 'control_status')
+            self.assertEqual(audio['audio_driver'], 'Dummy')
+            self.assertIs(audio['audio_muted'], True)
             for path, x in ((ready['screenshot'], 60), (result['screenshot'], 100)):
                 with Image.open(path) as image:
                     self.assertEqual(image.getpixel((x, 105))[:3], (255, 128, 32))

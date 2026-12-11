@@ -19,7 +19,7 @@ class FlashPipeTests(unittest.TestCase):
             profile = Path(tmp) / 'profile'
             with Browser(edge, Path(tmp)) as browser:
                 version = browser.call('Browser.getVersion')
-                self.assertIn('157.0.4341.60', version['product'])
+                self.assertIn('158.0.4370.61', version['product'])
                 self.assertTrue(browser.host.desktop_name.startswith('gameqakit-'))
                 self.assertTrue(browser.host.alive())
                 self.assertFalse((profile / 'DevToolsActivePort').exists())

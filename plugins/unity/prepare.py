@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -53,6 +55,7 @@ IL2CPP_RUNTIME_FINGERPRINTS = {
     'dotnet': '726842ca0daee0e093cc1d102a3fce3430a87b19923f240cb206a069102cdc51',
 }
 EXCLUDED = ('BepInEx', 'winhttp.dll', 'doorstop_config.ini', 'SaveData')
+AUTHORED_MONO_2020 = json.loads(Path(__file__).with_name('authored-mono-2020.json').read_text(encoding='utf-8'))
 
 
 def manifest(root):
@@ -69,6 +72,11 @@ def manifest(root):
 
 
 def build_profile(source):
+    if (Path(source) / 'GameQaUnityProbe.exe').is_file():
+        return dict(profile_id='unity-mono-legacy-authored-fixed', backend='unity_mono_legacy',
+                    executable='GameQaUnityProbe.exe', data='GameQaUnityProbe_Data',
+                    company='GameQaKitAuthored', product='UnityControlProbe', input_backend='legacy',
+                    digests=AUTHORED_MONO_2020, fixture_plugins=('ProbeHarness.dll', 'AudioProbe.dll'))
     if (Path(source) / 'NoviceSuccubusLillia.exe').is_file():
         return dict(profile_id='unity-il2cpp-input-system-lillia-fixed', backend='unity_il2cpp_input_system',
                     executable='NoviceSuccubusLillia.exe', data='NoviceSuccubusLillia_Data',
@@ -99,6 +107,11 @@ def managed_manifest(source):
 def source_digests(source):
     source = Path(source)
     profile = build_profile(source)
+    if profile.get('fixture_plugins'):
+        actual = manifest(source)
+        if actual != profile['digests']:
+            raise ValueError('unsupported_unity_authored_build')
+        return actual
     result = {}
     for name, expected in profile['digests'].items():
         no_links(source / name)
@@ -185,14 +198,29 @@ def registry_snapshot(company, product):
     return result
 
 
+def mute_startup_audio(env):
+    managers = [obj for obj in env.objects if obj.type.name == 'AudioManager']
+    if len(managers) != 1:
+        raise ValueError('unsupported_unity_audio_settings')
+    values = managers[0].read_typetree()
+    volume = values.get('m_Volume')
+    if type(volume) not in (int, float) or not math.isfinite(volume) or not 0 <= volume <= 1:
+        raise ValueError('unsupported_unity_audio_settings')
+    # Keep the audio engine and DSP clock running; change only the initial listener gain.
+    values['m_Volume'] = 0.0
+    managers[0].save_typetree(values)
+
+
 def patch_settings(data, company):
     import UnityPy
-    env = UnityPy.load(str(data / 'globalgamemanagers'))
+    # Memory-backed parsing avoids retaining a Windows file handle until cyclic GC.
+    env = UnityPy.load((data / 'globalgamemanagers').read_bytes())
     settings = next(obj for obj in env.objects if obj.type.name == 'PlayerSettings')
     values = settings.read_typetree()
     profile = build_profile(data.parent)
     if (values['companyName'], values['productName']) != (profile['company'], profile['product']):
         raise ValueError('unexpected_unity_save_identity')
+    mute_startup_audio(env)
     values.update(companyName=company, productName='CompatibilityProbe', runInBackground=True,
                   defaultScreenWidth=1024, defaultScreenHeight=768, defaultIsFullScreen=False,
                   fullscreen=False, fullscreenMode=3)
@@ -208,16 +236,17 @@ def patch_input_settings(data, company, product):
     profile = build_profile(data.parent)
     if (data / 'app.info').read_text(encoding='utf-8').splitlines() != [profile['company'], profile['product']]:
         raise ValueError('unexpected_unity_save_identity')
-    env = UnityPy.load(str(data / 'globalgamemanagers'))
+    env = UnityPy.load((data / 'globalgamemanagers').read_bytes())
     settings = next(obj for obj in env.objects if obj.type.name == 'PlayerSettings')
     # 只替换已核查的定长标识，避免类型树解析差异改写其他序列化字段。
-    raw = settings.get_raw_data()
+    raw = bytes(settings.get_raw_data())
     for original, replacement in ((profile['company'], company), (profile['product'], product)):
         old, new = original.encode('utf-8'), replacement.encode('ascii')
         marker = struct.pack('<I', len(old)) + old
         if len(old) != len(new) or raw.count(marker) != 1:
             raise ValueError('private_identity_marker_mismatch')
         raw = raw.replace(marker, struct.pack('<I', len(new)) + new)
+    mute_startup_audio(env)
     settings.set_raw_data(raw)
     (data / 'globalgamemanagers').write_bytes(env.file.save())
     (data / 'app.info').write_text(company + '\n' + product + '\n', encoding='utf-8')
@@ -261,6 +290,13 @@ def prepare(plan):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(artifacts / name, target)
         expected[relative] = digest
+    for name in profile.get('fixture_plugins', ()):
+        relative = 'BepInEx/plugins/GameQaKit/' + name
+        source_name = profile['data'] + '/GameQaFixture/' + name
+        target = runtime / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / source_name, target)
+        expected[relative] = plan['source_digests'][source_name]
     (runtime / 'doorstop_config.ini').write_text(
         '[General]\nenabled=true\ntarget_assembly=BepInEx\\core\\BepInEx.Preloader.dll\nredirect_output_log=false\n'
         '[UnityMono]\ndebug_enabled=false\n[UnityDoorstop]\nenabled=true\n'

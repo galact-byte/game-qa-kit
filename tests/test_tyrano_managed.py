@@ -100,6 +100,8 @@ class TyranoManagedTests(unittest.TestCase):
             result = self.rpc(client, "control_action", directory=str(self.bridge), action="confirm", duration_ms=70,
                                  command_id="enter", confirm=True)
             self.assertTrue(result["press_consumed"] and result["release_consumed"])
+            self.assertIs(read_json(self.bridge / "status.json")["audio_muted"], True)
+            self.assertIs(self.rpc(client, "control_status", directory=str(self.bridge))["audio_muted"], True)
             def color_left(path, color):
                 with Image.open(path) as image:
                     return min(i % image.width for i, pixel in enumerate(image.convert("RGB").getdata())

@@ -112,7 +112,7 @@ init -990 python:
             self.bound = True
 
         def status(self):
-            return dict(protocol=2, session_id=self.session, pid=self.pid, exe_path=self.exe,
+            return dict(protocol=2, engine="renpy", session_id=self.session, pid=self.pid, exe_path=self.exe,
                 updated_at=_gq_time.time(), paused=self.paused,
                 capabilities=["move", "confirm", "cancel", "wait"] if self.seq and not self.fault else [],
                 timing_mode="duration_ms", pause_scope="input", simulation_pause=False, audio_muted=True,

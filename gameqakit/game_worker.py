@@ -69,7 +69,7 @@ def _run(record):
     cancel_file = Path(record).parent / (root.name + '.cancel.json')
     native = session_for(plan)
     phase = 'preparing'
-    state = {'schema_version': 1, 'state': phase, 'backend': plan['backend'],
+    state = {'schema_version': 1, 'state': phase, 'backend': plan['backend'], 'engine': plan.get('engine'),
              'fingerprint': plan['fingerprint'], 'request_id': request['request_id'],
              'worker_pid': os.getpid(), 'directory': str(root)}
 

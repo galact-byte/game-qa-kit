@@ -36,6 +36,22 @@ class ReleaseBuildTests(unittest.TestCase):
                         bundled.add((Path(destination) / relative).as_posix())
             self.assertEqual(bundled, {'plugins/emuera/Launcher.cs', 'plugins/emuera/说明.md'})
 
+    def test_windows_bundle_includes_unitypy_runtime_resources(self):
+        spec_path = BUILD.ROOT / 'tools/GameQA.spec'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            analysis = mock.Mock()
+            namespace = {'SPECPATH': str(root / 'tools'), 'Analysis': analysis,
+                         'PYZ': mock.Mock(), 'EXE': mock.Mock(), 'COLLECT': mock.Mock()}
+            import UnityPy
+            resource = (str(Path(UnityPy.__file__).parent / 'resources/uncompressed.tpk'),
+                        'UnityPy/resources')
+            with mock.patch('PyInstaller.utils.hooks.collect_submodules', return_value=[]), \
+                    mock.patch('PyInstaller.utils.hooks.copy_metadata', return_value=[]), \
+                    mock.patch('PyInstaller.utils.hooks.collect_data_files', return_value=[resource]):
+                exec(compile(spec_path.read_text('utf-8'), str(spec_path), 'exec'), namespace)
+            self.assertIn(resource, analysis.call_args.kwargs['datas'])
+
     def test_remote_windows_candidate_regressions_include_route_tools(self):
         workflow = (BUILD.ROOT / '.github/workflows/universal-desktop.yml').read_text(encoding='utf-8')
         windows = workflow.split('      - name: Run portable Windows regression suite', 1)[1].split('      - name:', 1)[0]

@@ -15,8 +15,14 @@ from tests.test_kirikiri_bridge import COMPONENT
 
 
 @unittest.skipUnless(os.name == 'nt' and COMPONENT, 'Requires registered KiriKiri runtime')
-class KiriKiriManagedTests(common.EmueraManagedTests):
-    __unittest_skip__ = not (os.name == 'nt' and COMPONENT)
+class KiriKiriManagedTests(unittest.TestCase):
+    rpc = common.EmueraManagedTests.rpc
+    wait_state = common.EmueraManagedTests.wait_state
+    start = common.EmueraManagedTests.start
+    ready = common.EmueraManagedTests.ready
+    assert_reaped = common.EmueraManagedTests.assert_reaped
+    test_capture_failure_preserves_consumption_and_stops = (
+        common.EmueraManagedTests.test_capture_failure_preserves_consumption_and_stops)
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='gameqa-kirikiri-managed-')
@@ -75,6 +81,20 @@ class KiriKiriManagedTests(common.EmueraManagedTests):
             failed = self.wait_state(client, 'failed')
             self.assertIn('runtime_changed', failed['error'])
             self.assertFalse(any(self.bridge.iterdir()))
+
+    def test_text_submit_is_rejected_without_sending_input(self):
+        with self.connect() as client:
+            ready = self.ready(client)
+            before = read_json(self.bridge / 'observer.json')
+            error = self.rpc(client, 'control_action', directory=str(self.bridge), action='submit', text='7',
+                             duration_ms=70, command_id='unsupported-submit', confirm=True, expect_error=True)
+            self.assertIn('文本提交', error['message'])
+            self.assertEqual(read_json(self.bridge / 'observer.json')['events'], before['events'])
+            self.assertFalse((self.bridge / 'results/unsupported-submit.json').exists())
+            self.rpc(client, 'game_stop', directory=str(self.destination), request_id='stop', confirm=True)
+            stopped = self.wait_state(client, 'stopped')
+            self.assertTrue(stopped['source_unchanged'] and stopped['runtime_source_unchanged'])
+        self.assert_reaped(ready, client)
 
     def test_confirm_draws_new_phase_wait_sends_no_input_and_stop_releases(self):
         with self.connect() as client:

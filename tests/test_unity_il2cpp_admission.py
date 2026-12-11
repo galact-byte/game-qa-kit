@@ -58,10 +58,15 @@ class UnityIl2CppAdmissionTests(unittest.TestCase):
         settings = SimpleNamespace(type=SimpleNamespace(name='PlayerSettings'), raw=self.raw)
         settings.get_raw_data = lambda: settings.raw
         settings.set_raw_data = lambda raw: setattr(settings, 'raw', raw)
-        environment = SimpleNamespace(objects=[settings], file=SimpleNamespace(save=lambda: settings.raw))
+        audio_values = {'m_Volume': 1.0, 'm_DisableAudio': False}
+        audio = SimpleNamespace(type=SimpleNamespace(name='AudioManager'),
+                                read_typetree=lambda: dict(audio_values),
+                                save_typetree=lambda values: audio_values.update(values))
+        environment = SimpleNamespace(objects=[settings, audio], file=SimpleNamespace(save=lambda: settings.raw))
         session = UnitySession(self.plan())
         with mock.patch('UnityPy.load', return_value=environment):
             session.prepare()
+        self.assertEqual(audio_values, {'m_Volume': 0.0, 'm_DisableAudio': False})
         self.addCleanup(session.stop)
         return session
 

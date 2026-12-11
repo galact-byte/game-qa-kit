@@ -14,6 +14,25 @@ class EasyRpgHostTests(unittest.TestCase):
         channel.exchange.return_value = {'seq': 9}
         return EasyRpgSupervisor(target, Path('.'), 'session', channel, 'a'*64)
 
+    def test_audio_disabled_launch_flags_are_reported(self):
+        for flag in ('--no-audio', '--disable-audio'):
+            with self.subTest(flag=flag):
+                host = self.host()
+                host.target.argv.append(flag)
+                self.assertIs(host.state().get('audio_disabled_by_launch'), True)
+
+    def test_audio_is_not_reported_disabled_without_an_exact_launch_flag(self):
+        cases = ([], ['--music-volume', '0'], ['--no-audio-extra'],
+                 ['--project-path', 'C:/fixture--no-audio/sample'])
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                host = self.host()
+                host.target.argv.extend(arguments)
+                self.assertIs(host.state().get('audio_disabled_by_launch'), False)
+        host = self.host()
+        host.target.argv = ['--no-audio']
+        self.assertIs(host.state().get('audio_disabled_by_launch'), False)
+
     def test_initial_host_state_cannot_infer_target_pause(self):
         host = self.host()
         self.assertFalse(host.state()['paused'])

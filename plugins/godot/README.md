@@ -8,6 +8,12 @@
 2. 在后台组件目录准备本机已有的 `godot-runtime.exe`，SHA-256 必须为 `2a2ffce588f342dc40d4d913da7682bfda24fb986c543b1bf88afe69fe1e7aab`。只识别同一构建，不下载或分发运行时。
 3. 在「AI 后台接入」选择上述游戏目录、组件目录和 QA 数据目录，检查并确认准备后启动。启动时不会自动输入；须先取得有效首图，随后由 MCP 显式连接和恢复。动作后取图失败时停止输入，并回收本次启动的游戏进程。
 
+## 后台音频
+
+受管入口原已使用 `--audio-driver Dummy`，仅本次启动的进程使用无输出音频驱动，不改系统音量、其他实例或游戏音量设置。桥状态新增 `audio_driver`（原生 `AudioServer.get_driver_name()`）和 `audio_muted`（驱动是否为 `Dummy`）；后者不是 Master 总线的 mute 标记，也不表示非 Dummy 驱动当前一定在发声。
+
+Windows 固定自写场景已验证：播放器和播放时钟继续运行，总线取消静音、音量调高至 +6 dB、音频流重新载入后仍使用 Dummy；默认 WASAPI 的无播放对照报告 `audio_muted=false`，不把字段写死为 true。真实受管 MCP 的就绪及动作后查询均保留音频状态。此结果不是声卡回环录音，不代表其他平台、商业音频插件、视频或长期稳定性已验。
+
 ## 已验证范围
 
 真实 Godot 进程在独立 Win32 Desktop／Job 中运行。输入经 `Input.parse_input_event` 交给引擎，画面从视口读取，不使用系统键鼠。桥按 SceneTree 的实际处理帧计数；暂停只停止合成输入，场景逻辑和预览继续运行。

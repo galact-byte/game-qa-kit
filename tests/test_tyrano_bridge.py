@@ -141,8 +141,51 @@ class TyranoBridgeTests(unittest.TestCase):
         write_json(self.directory / 'requests' / (ident + '.json'), value)
         write_json(self.directory / 'request.json', value)
 
+    def test_audio_is_muted_before_load_without_changing_volume_or_clock(self):
+        from tests.tyrano_audio_fixture import install_audio_probe
+        install_audio_probe(self)
+        state = self.start()
+        probe_path = self.root / 'audio-probe.json'
+        probe = read_json(probe_path)
+        self.assertIs(probe['before_bridge'], False)
+        self.assertIs(probe['before_load'], True, 'Native window must be muted before the scene loads')
+        self.assertIs(state.get('audio_muted'), True)
+        probe = self.until(lambda: (value if 'media' in value or 'error' in value else None)
+                           if (value := read_json(probe_path)) else None)
+        self.assertNotIn('error', probe)
+        self.assertIs(probe['after_media'], True)
+        media = probe['media']
+        self.assertGreater(media['playing']['time'], media['first']['time'])
+        self.assertGreater(media['adjusted']['time'], media['playing']['time'])
+        self.assertGreater(media['reloaded']['time'], media['restarted']['time'])
+        self.assertAlmostEqual(media['playing']['volume'], 0.35)
+        for name in ('adjusted', 'reloaded'):
+            self.assertAlmostEqual(media[name]['volume'], 0.85)
+            self.assertIs(media[name]['element_muted'], False)
+            self.assertIs(media[name]['paused'], False)
+        self.client.resume()
+        result = self.client.action('confirm', duration_ms=70, command_id='after-audio')
+        self.assertTrue(result['press_consumed'] and result['release_consumed'])
+        self.assertIs(self.client.status().get('audio_muted'), True)
+
+    def test_audio_state_tracks_native_mute_and_survives_page_reload(self):
+        from tests.tyrano_audio_fixture import install_native_state_probe
+        install_native_state_probe(self)
+        state = self.start()
+        self.assertIs(state.get('audio_muted'), True)
+        (self.root / 'native-unmute').touch()
+        self.until(lambda: self.client.status().get('audio_muted') is False)
+        (self.root / 'native-remute').touch()
+        self.until(lambda: self.client.status().get('audio_muted') is True)
+        (self.root / 'native-reload').touch()
+        loaded = self.until(lambda: value if (value := read_json(
+            self.root / 'native-loaded.json')).get('loaded', 0) >= 2 else None)
+        self.assertIs(loaded['muted'], True)
+        self.assertIs(self.client.status().get('audio_muted'), True)
+
     def test_initial_pause_and_continuing_observations(self):
         state = self.start()
+        self.assertEqual(state.get('engine'), 'tyranoscript')
         self.assertTrue(state['paused'])
         self.assertEqual(state['held'], [])
         self.assertEqual(state['capabilities'], ['confirm', 'wait'])

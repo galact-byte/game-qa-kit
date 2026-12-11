@@ -29,7 +29,9 @@ class EasyRpgSupervisor(ManagedCapture, Supervisor):
         state.update(paused=self.paused and target_paused and pause_acknowledged,
                      target_frame=self.target_state.get('frame', 0),
                      target_ack_seq=self.target_state.get('ack_seq', 0),
-                     target_paused=target_paused)
+                     target_paused=target_paused,
+                     audio_disabled_by_launch=any(flag in self.target.argv[1:]
+                                                  for flag in ('--no-audio', '--disable-audio')))
         if self.target_state.get('held'):
             state['held'] = ['right']
         return state

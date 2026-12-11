@@ -9,9 +9,10 @@ from gameqakit.desktop import DesktopProcess
 
 
 class Browser:
-    def __init__(self, executable, directory):
+    def __init__(self, executable, directory, *, mute_audio=True):
         self.executable = executable
         self.directory = directory
+        self.mute_audio = mute_audio
         self.host = None
         self._stack = ExitStack()
         self._id = 0
@@ -38,7 +39,8 @@ class Browser:
                 '--disable-component-update', '--disable-extensions', '--no-first-run',
                 '--no-default-browser-check', '--disable-gpu', '--remote-debugging-pipe',
                 '--remote-debugging-io-pipes=' + ','.join(map(str, handles)),
-                '--user-data-dir=' + str(self.directory / 'profile'), 'about:blank',
+                '--user-data-dir=' + str(self.directory / 'profile'),
+                *(['--mute-audio'] if self.mute_audio else []), 'about:blank',
             ], cwd=self.directory, env=env, inherited_handles=handles))
             self.host.run()
             self._stack = resources.pop_all()

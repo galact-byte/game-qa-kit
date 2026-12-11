@@ -9,6 +9,35 @@ from gameqakit.sessions import read_json, write_json
 
 
 class WorkerObservationTests(unittest.TestCase):
+    def test_declared_engine_is_published_while_ready_and_after_cleanup(self):
+        for engine in ('renpy', 'godot'):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / 'session'
+                request = Path(directory) / 'request.json'
+                plan = {'destination': str(root), 'backend': engine + '_authored',
+                        'engine': engine, 'fingerprint': 'checked'}
+                write_json(request, {'payload': plan, 'request_id': 'engine-contract'})
+                session = mock.Mock()
+                session.host.alive.return_value = True
+                ready = []
+                def prepare():
+                    root.mkdir()
+                    write_json(root / 'start.request.json', {'operation': 'start',
+                               'directory': str(root.resolve()), 'payload': {'fingerprint': 'checked'}})
+                def observation():
+                    ready.append(read_json(root / 'session.json'))
+                    (root / 'stop.request').touch()
+                    return {'connected': True}
+                session.prepare.side_effect = prepare
+                session.start.return_value = {'state': 'ready_paused'}
+                session.bridge.status.side_effect = observation
+                session.stop.return_value = {'state': 'stopped', 'target_exited': True}
+                with mock.patch.object(game_worker, 'session_for', return_value=session):
+                    self.assertEqual(game_worker._run(request), 0)
+                self.assertEqual([(state['state'], state.get('engine')) for state in ready],
+                                 [('ready_paused', engine)])
+                self.assertEqual(read_json(root / 'session.json').get('engine'), engine)
+
     def test_observation_error_fails_batch_and_reaps_owned_session(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / 'session'

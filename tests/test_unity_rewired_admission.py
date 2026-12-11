@@ -52,10 +52,15 @@ class UnityRewiredAdmissionTests(unittest.TestCase):
         settings = SimpleNamespace(type=SimpleNamespace(name='PlayerSettings'),
                                    read_typetree=lambda: dict(self.values),
                                    save_typetree=lambda values: self.values.update(values))
-        env = SimpleNamespace(objects=[settings], file=SimpleNamespace(save=lambda: repr(self.values).encode()))
+        audio_values = {'m_Volume': 1.0, 'm_DisableAudio': False}
+        audio = SimpleNamespace(type=SimpleNamespace(name='AudioManager'),
+                                read_typetree=lambda: dict(audio_values),
+                                save_typetree=lambda values: audio_values.update(values))
+        env = SimpleNamespace(objects=[settings, audio], file=SimpleNamespace(save=lambda: repr(self.values).encode()))
         session = UnitySession(self.plan())
         with mock.patch('UnityPy.load', return_value=env):
             session.prepare()
+        self.assertEqual(audio_values, {'m_Volume': 0.0, 'm_DisableAudio': False})
         self.addCleanup(session.stop)
         return session
 

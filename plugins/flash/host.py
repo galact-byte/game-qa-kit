@@ -45,7 +45,9 @@ class FlashSupervisor(Supervisor):
         self.observation_error = ''
 
     def state(self):
-        return {**super().state(), 'observation_error': self.observation_error}
+        muted = '--mute-audio' in self.browser.host.argv
+        return {**super().state(), 'observation_error': self.observation_error,
+                'audio_muted': muted, 'audio_policy': 'chromium-mute-audio' if muted else 'unmuted'}
 
     def capture_fault(self, error):
         self.observation_error = str(error)

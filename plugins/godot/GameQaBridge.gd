@@ -113,6 +113,7 @@ func _view() -> Dictionary:
 func _status(force = false):
     if not force and Time.get_ticks_msec() - last_status < 200:
         return
+    var audio_driver = AudioServer.get_driver_name()
     var value = {"protocol": 1, "session_id": session, "pid": int(meta.pid),
         "exe_path": meta.exe_path, "engine": "godot", "plugin_pid": OS.get_process_id(),
         "updated_at": Time.get_unix_time_from_system(), "frame": frame, "paused": input_paused,
@@ -120,7 +121,8 @@ func _status(force = false):
         "capabilities": [] if not capture_error.is_empty() or observation_seq == 0 else FIELDS.keys().filter(func(key): return key != "resume"),
         "buttons": BUTTONS.keys(), "max_input_frames": 120, "observation_seq": observation_seq,
         "observation_screenshot": "screenshots/observation.png" if observation_seq > 0 else null,
-        "user_data_dir": OS.get_user_data_dir(), "engine_version": Engine.get_version_info().string}
+        "user_data_dir": OS.get_user_data_dir(), "engine_version": Engine.get_version_info().string,
+        "audio_driver": audio_driver, "audio_muted": audio_driver == "Dummy"}
     value.merge(_view())
     value["pause_id"] = observed_pause
     if not capture_error.is_empty():
