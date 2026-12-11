@@ -52,6 +52,10 @@ class ReleaseBuildTests(unittest.TestCase):
                 exec(compile(spec_path.read_text('utf-8'), str(spec_path), 'exec'), namespace)
             self.assertIn(resource, analysis.call_args.kwargs['datas'])
 
+    def test_windows_build_requirements_pin_unitypy_for_bundle_and_regressions(self):
+        requirements = (BUILD.ROOT / 'tools/requirements-windows.txt').read_text(encoding='utf-8')
+        self.assertIn('UnityPy==1.22.5', requirements)
+
     def test_remote_windows_candidate_regressions_include_route_tools(self):
         workflow = (BUILD.ROOT / '.github/workflows/universal-desktop.yml').read_text(encoding='utf-8')
         windows = workflow.split('      - name: Run portable Windows regression suite', 1)[1].split('      - name:', 1)[0]

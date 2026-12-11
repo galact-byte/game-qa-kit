@@ -4,4 +4,5 @@ PyQt6==6.10.0
 PyQt6-Qt6==6.10.0
 PyQt6-sip==13.10.2
 rubymarshal==1.2.10
+UnityPy==1.22.5
 pyinstaller==6.16.0
