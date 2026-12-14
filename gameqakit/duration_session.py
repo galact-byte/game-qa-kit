@@ -122,11 +122,15 @@ class DurationSession:
                                and state.get('held') == [])
                     if not release:
                         self.bridge.pause()
-                        pause_id = read_json(self.directory / 'pause.json')['id']
                         deadline = time.monotonic() + 1
                         while self.host.alive() and time.monotonic() < deadline:
                             state = self.bridge.status()
-                            if (state.get('connected') and state.get('pause_id') == pause_id
+                            # The action client can publish another pause after a failed
+                            # receipt. Require the current same-session request's target ack.
+                            pause = read_json(self.directory / 'pause.json')
+                            if (state.get('connected') and pause.get('session_id') == self.session
+                                    and isinstance(pause.get('id'), str) and pause['id']
+                                    and state.get('pause_id') == pause['id']
                                     and state.get('paused') is True and state.get('held') == []):
                                 release = True
                                 break

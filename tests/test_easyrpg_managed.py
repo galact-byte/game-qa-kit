@@ -69,13 +69,13 @@ class EasyRpgManagedTests(unittest.TestCase):
     def prepare(self,client):
         plan=self.rpc(client,'game_inspect',path=str(self.source),artifacts=COMPONENTS,
                       destination=str(self.destination))['plan']
-        self.rpc(client,'game_prepare',plan=plan,request_id='prepare',confirm=True)
+        self.rpc(client,'game_prepare',plan=plan,request_id='prepare-'+self.destination.name,confirm=True)
         self.wait_state(client,'prepared')
         return plan
 
     def start(self,client,plan):
         self.rpc(client,'game_start',directory=str(self.destination),fingerprint=plan['fingerprint'],
-                 request_id='start',confirm=True)
+                 request_id='start-'+self.destination.name,confirm=True)
 
     def ready(self,client):
         self.start(client,self.prepare(client))
@@ -93,7 +93,7 @@ class EasyRpgManagedTests(unittest.TestCase):
                         duration_ms=duration,command_id=ident,confirm=True)
 
     def stop(self,client):
-        self.rpc(client,'game_stop',directory=str(self.destination),request_id='stop',confirm=True)
+        self.rpc(client,'game_stop',directory=str(self.destination),request_id='stop-'+self.destination.name,confirm=True)
         stopped=self.wait_state(client,'stopped')
         self.assertTrue(stopped['release_confirmed'] and stopped['target_exited'],stopped)
         self.assertTrue(stopped['source_unchanged'] and stopped['runtime_source_unchanged'],stopped)
@@ -103,7 +103,9 @@ class EasyRpgManagedTests(unittest.TestCase):
         ended=read_json(self.bridge/'termination.json')
         pids=[ready['pid'],ready['worker_pid'],client.child.pid,*ended['capture_worker_pids']]
         self.assertTrue(ended['capture_worker_pids'])
-        self.assertFalse(any(_pid_path(pid) for pid in pids))
+        paths = [dict(pid=pid, exe=_pid_path(pid)) for pid in pids]
+        write_json(self.root / 'exit-paths.json', paths)
+        self.assertFalse([identity for identity in paths if identity['exe']], paths)
 
     def test_move_has_target_consumption_then_release_and_wait_is_stable(self):
         u = ctypes.WinDLL('user32')
@@ -158,6 +160,66 @@ class EasyRpgManagedTests(unittest.TestCase):
         finish_observation()
         self.assertTrue(foreground)
         self.assertFalse(any(event['owned'] for event in foreground), foreground)
+
+    def test_native_save_overwrite_and_load_restores_map_position(self):
+        with self.connect() as client:
+            ready = self.ready(client)
+            actions = []
+
+            def action(ident, name='wait', direction=None, duration=60):
+                arguments = dict(action=name, duration_ms=duration, command_id=ident, confirm=True)
+                if direction:
+                    arguments['direction'] = direction
+                result = self.rpc(client, 'control_action', directory=str(self.bridge), **arguments)
+                if name != 'wait':
+                    self.assertTrue(result['press_consumed'] and result['release_consumed'], result)
+                actions.append(dict(id=ident, result=result))
+                return self.bridge / result['screenshot']
+
+            def save(prefix):
+                action(prefix + '-menu', 'cancel')
+                for index in range(3):
+                    action(prefix + '-down-' + str(index), 'move', 'down')
+                action(prefix + '-slots', 'confirm')
+                action(prefix + '-commit', 'confirm')
+                action(prefix + '-map', 'cancel')
+                return action(prefix + '-settled', duration=300)
+
+            action('move-before-save', 'move', 'right', 180)
+            before = action('settle-before-save', duration=300)
+            saved_x = character_x(before)
+            slot = self.destination / 'runtime/save/Save01.lsd'
+            self.assertFalse(slot.exists())
+            self.assertEqual(character_x(save('save-first')), saved_x)
+            first = slot.read_bytes()
+            self.assertTrue(first.startswith(b'\x0bLcfSaveData'))
+            action('move-before-overwrite', 'move', 'right', 180)
+            saved_x = character_x(action('settle-before-overwrite', duration=300))
+            self.assertEqual(character_x(save('save-overwrite')), saved_x)
+            self.assertNotEqual(slot.read_bytes(), first)
+            action('move-after-overwrite', 'move', 'right', 180)
+            moved_x = character_x(action('settle-after-overwrite', duration=300))
+            self.assertGreater(moved_x, saved_x)
+            action('return-menu', 'cancel')
+            action('select-quit', 'move', 'up')
+            action('quit-dialog', 'confirm')
+            action('quit-yes', 'move', 'up')
+            action('return-title', 'confirm')
+            action('title-settled', duration=300)
+            action('load-slots', 'confirm')
+            action('load-slot', 'confirm')
+            restored_x = character_x(action('load-settled', duration=400))
+            self.assertEqual(restored_x, saved_x)
+            self.rpc(client, 'control_pause', directory=str(self.bridge))
+            until(lambda: read_json(self.bridge / 'status.json').get('paused'), seconds=2)
+            unchanged = file_digest(slot)
+            self.rpc(client, 'control_action', directory=str(self.bridge), action='confirm', duration_ms=60,
+                     command_id='paused-save', confirm=True, expect_error=True)
+            self.assertEqual(file_digest(slot), unchanged)
+            write_json(self.root / 'native-storage.json', dict(saved_x=saved_x, moved_x=moved_x,
+                       restored_x=restored_x, slot_sha256=unchanged, actions=actions))
+            self.stop(client)
+        self.assert_reaped(ready, client)
 
     def test_audio_disabled_launch_policy_is_visible_through_real_mcp(self):
         with self.connect() as client:

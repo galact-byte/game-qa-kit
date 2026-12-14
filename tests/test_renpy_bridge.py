@@ -22,6 +22,11 @@ BRIDGE = Path(__file__).resolve().parents[1] / 'plugins/renpy/GameQaBridge.rpy'
 RUNTIME = os.environ.get('GAMEQAKIT_TEST_RENPY', '')
 
 FIXTURE = '''define config.save_directory = "gameqa-renpy-fixture"
+default fixture_x = 60
+default fixture_held = False
+default fixture_confirms = 0
+default fixture_cancels = 0
+default fixture_events = []
 init python:
     import json
     import os
@@ -33,11 +38,6 @@ init python:
     config.autosave_on_quit = False
     config.autosave_frequency = None
     config.developer = False
-    fixture_x = 60
-    fixture_held = False
-    fixture_confirms = 0
-    fixture_cancels = 0
-    fixture_events = []
     fixture_mp = MultiPersistent("gameqa-renpy-fixture", save_on_quit=False)
     class Fixture(renpy.Displayable):
         def render(self, width, height, st, at):
@@ -63,6 +63,7 @@ init python:
                     if os.path.exists(os.path.join(os.environ["GAMEQA_FIXTURE_ROOT"], "stall")):
                         time.sleep(3)
                     if os.path.exists(os.path.join(os.environ["GAMEQA_FIXTURE_ROOT"], "save")):
+                        renpy.retain_after_load()
                         renpy.save("1-1", "GameQA fixture")
                         persistent.gameqa_fixture = "isolated"
                         renpy.save_persistent()
@@ -83,12 +84,15 @@ init python:
             with open(os.path.join(os.environ["GAMEQA_FIXTURE_ROOT"], "fixture.json"), "w") as stream:
                 json.dump(dict(x=fixture_x, held=fixture_held, confirms=fixture_confirms,
                     cancels=fixture_cancels, events=fixture_events), stream)
+            if ev.type in (pygame.KEYDOWN, pygame.KEYUP) and ev.key == pygame.K_ESCAPE:
+                raise renpy.display.core.IgnoreEvent()
             return None
     fixture_displayable = Fixture()
 screen fixture():
     add fixture_displayable
 label main_menu:
-    jump start
+    # 返回引擎的游戏上下文；直接跳转会沿用菜单上下文，无法建立存档回滚记录。
+    return
 label start:
     call screen fixture
 '''
@@ -204,7 +208,10 @@ class RenpyBridgeTests(unittest.TestCase):
         self.client.action('confirm', duration_ms=50)
         self.client.action('move', direction='right', duration_ms=50)
         (self.root / 'load').touch()
-        self.client.action('cancel', duration_ms=50)
+        loaded = self.client.action('cancel', duration_ms=50)
+        self.assertEqual(self.fixture()['x'], 60, '音频读档检查必须先证明场景实际恢复')
+        with Image.open(self.directory / loaded['screenshot']) as image:
+            self.assertTrue(any(pixel[:3] == (255, 128, 32) for pixel in image.getdata()))
         self.assert_silent_audio(self.until(lambda: self.playing_audio('raised')))
         self.assertIs(self.client.status().get('audio_muted'), True)
         self.assertFalse(self.fixture()['held'])
@@ -396,19 +403,28 @@ class RenpyBridgeTests(unittest.TestCase):
         self.assertFalse(self.fixture().get('events', []))
 
     def test_normal_save_load_does_not_restore_bridge_session_or_held_input(self):
-        (self.root / 'save').touch()
-        self.start()
+        state = self.start()
         self.client.resume()
+        self.client.action('move', direction='right', duration_ms=50)
+        (self.root / 'save').touch()
         self.client.action('confirm', duration_ms=50)
+        (self.root / 'save').unlink()
         self.client.action('move', direction='right', duration_ms=50)
-        self.assertEqual(self.fixture()['x'], 140)
+        self.assertEqual(self.fixture()['x'], 220)
         (self.root / 'load').touch()
-        self.client.action('cancel', duration_ms=50, command_id='load-fixture')
+        loaded = self.client.action('cancel', duration_ms=50, command_id='load-fixture')
+        self.assertEqual(self.fixture()['x'], 140, '读取必须恢复保存位置，而非仅完成输入释放')
+        with Image.open(self.directory / loaded['screenshot']) as image:
+            self.assertTrue(any(pixel[:3] == (255, 128, 32) for pixel in image.getdata()),
+                            '读取后必须仍为自写场景，不得是异常页面')
         self.client.action('move', direction='right', duration_ms=50)
-        self.assertEqual(self.fixture()['x'], 140)
+        self.assertEqual(self.fixture()['x'], 220)
         self.assertFalse(self.fixture()['held'])
         self.assertTrue(self.client.result('load-fixture')['release_consumed'])
-        self.assertEqual(self.client.status()['held'], [])
+        current = self.client.status()
+        self.assertEqual(current['held'], [])
+        self.assertEqual((current['session_id'], current['pid']), (state['session_id'], state['pid']))
+        self.assertGreater(current['observation_seq'], state['observation_seq'])
 
     def test_wrong_engine_never_publishes_usable_observation(self):
         state = self.start(engine='native', allow_error=True)

@@ -5,7 +5,7 @@ from pathlib import Path
 from gameqakit.admission import file_digest, fingerprint, no_links
 
 SCRIPT = "gameqa-tyrano-fixture.ks"
-SCRIPT_SHA256 = "e4f19687f147f3c29b8db4a03a216f11361d493abc8b18b098a6c13fc03cd4c4"
+SCRIPT_SHA256 = "848eacabc3c7c811cfae313f6f1681f329bfc23d3356998004f7e7c46e8e9fcf"
 EXECUTABLE = "engine-runtime.exe"
 RUNTIME_SHA256 = "1a02b95a335ddae82bbc2447c22f14ed03353a51dc4ea53162fa456769ce43bc"
 PLUGIN = Path(__file__).resolve().parent
@@ -65,7 +65,7 @@ def authored_files():
     return {
         APP + "package.json": json.dumps({"name": "gameqa-tyrano-fixture", "version": "1.0.0", "main": "main.js"}).encode(),
         APP + "data/scenario/make.ks": b"[return]\n",
-        APP + "data/system/KeyConfig.js": b"var __tyrano_key_config = { key: {13: function() { TYRANO.kag.key_mouse.next(); }}, mouse: {}, gesture: {}, system_key_event: false };\n",
+        APP + "data/system/KeyConfig.js": b"var __tyrano_key_config = { key: {13: function() { window.fixtureConfirm(); }}, mouse: {}, gesture: {}, system_key_event: false };\n",
     }
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 from gameqakit.admission import file_digest, no_links
 
 RUNTIME = 'GameQaEasyRpg.exe'
-RUNTIME_SHA256 = '4b38bcd36a8806547a607b796e30b19d941c20cebe8c30165f53d7c8076b8220'
+RUNTIME_SHA256 = 'd50ae771b9f75ae3683f6e1776744158497e5bd9cd4f5d6c58ca7f64f4ad3c78'
 SOURCE_DIGESTS = json.loads((Path(__file__).parent / 'samples/rm2k-sha256.json').read_text(encoding='utf-8'))
 
 

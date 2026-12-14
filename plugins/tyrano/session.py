@@ -59,7 +59,7 @@ class TyranoSession:
         if hashlib.sha256(original).hexdigest() != baseline[recipe.CONFIG]:
             raise ValueError("runtime_changed: TyranoScript config changed during preparation")
         generated = recipe.authored_files()
-        generated[recipe.CONFIG] = original + b"\n;projectID=gameqa_tyrano_fixture\n;configSave=webstorage\n"
+        generated[recipe.CONFIG] = original + b"\n;projectID=gameqa_tyrano_fixture\n;configSave=file\n"
         for name, body in generated.items():
             path = self.runtime / name
             path.parent.mkdir(parents=True, exist_ok=True)

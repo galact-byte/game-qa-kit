@@ -83,6 +83,7 @@ class AuthoredUnityAdmissionTests(AuthoredUnityFixture):
         self.assertEqual(profile['executable'], 'GameQaUnityProbe.exe')
         plan = make_plan(self.source, self.destination, artifacts=self.artifacts)
         self.assertEqual(plan['backend'], 'unity_mono_legacy')
+        self.assertEqual(plan['engine'], 'unity_mono')
         self.assertEqual(plan['unity_profile'], profile['profile_id'])
         self.assertEqual(plan['source_digests'], self.catalog)
         self.assertTrue(any('固定自写场景' in text for text in plan['changes']))

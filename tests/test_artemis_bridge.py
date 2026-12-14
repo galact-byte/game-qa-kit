@@ -51,6 +51,50 @@ class ArtemisBridgeTests(unittest.TestCase):
         self.assertFalse((self.root/'input.3.txt').exists())
         self.assertEqual(after[-2:], ['11600','10600'])
 
+    def test_declared_storage_keys_are_normal_directional_input(self):
+        from types import SimpleNamespace
+        host = self.module('host')
+        target = SimpleNamespace(pid=42, argv=['owned-artemis.exe'])
+        supervisor = host.ArtemisSupervisor(target, self.root, SESSION, None)
+        self.assertEqual(supervisor.state()['buttons'], ['right', 'up', 'down'])
+        self.assertEqual(supervisor.actions, ('move', 'wait'))
+
+    def test_save_and_load_keys_have_distinct_kinds_without_extending_deadlines(self):
+        Channel = self.module('channel').Channel
+        for button, kind in (('up', 6), ('down', 7)):
+            with self.subTest(button=button), tempfile.TemporaryDirectory(dir=self.root) as directory:
+                channel = Channel(directory, SESSION, 42)
+                channel.snapshot = dict(clock_ms=10000)
+                import time
+                channel.observed_at = time.monotonic()
+                channel.send('down', duration_ms=200, button=button)
+                raw = (Path(directory) / 'input.0.txt').read_text('ascii').split()
+                self.assertEqual(raw[4:], [str(kind), '11500', '10200'])
+                channel.snapshot['clock_ms'] = 10100
+                channel.heartbeat(1500)
+                renewed = (Path(directory) / 'input.1.txt').read_text('ascii').split()
+                self.assertEqual(renewed[4:], [str(kind), '11600', '10200'])
+        channel = Channel(self.root, SESSION, 42)
+        self.status(kind=6)
+        self.assertEqual(channel.observe()['ack_kind'], 6)
+        self.status(8, kind=7)
+        self.assertEqual(channel.observe()['ack_kind'], 7)
+        self.status(9, kind=8)
+        with self.assertRaises(ValueError):
+            channel.observe()
+
+    def test_unregistered_buttons_and_extra_button_on_release_are_rejected(self):
+        Channel = self.module('channel').Channel
+        channel = Channel(self.root, SESSION, 42)
+        self.status()
+        channel.observe()
+        for button in ('left', 'ok', True, '', None):
+            with self.subTest(button=button), self.assertRaises(ValueError):
+                channel.send('down', duration_ms=100, button=button)
+        with self.assertRaises(ValueError):
+            channel.send('up', button='up')
+        self.assertFalse(any(self.root.glob('input.*.txt')))
+
     def test_incomplete_new_status_does_not_discard_a_committed_record(self):
         Channel = self.module('channel').Channel
         self.status()

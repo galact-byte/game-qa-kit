@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from PIL import Image
+import psutil
 
 from gameqakit import admission
 from gameqakit.sessions import read_json
@@ -41,7 +42,9 @@ class TyranoManagedTests(unittest.TestCase):
         self.assertFalse(self.destination.exists())
 
     def connect(self):
-        return mcp(self.root, Path(COMPONENTS).resolve() / "engine-runtime.exe")
+        frozen = os.environ.get('GAMEQAKIT_TEST_TYRANO_MANAGED_MCP')
+        return mcp(self.root, Path(COMPONENTS).resolve() / "engine-runtime.exe",
+                   command=[frozen] if frozen else None)
 
     def rpc(self, client, name, *, expect_error=False, **arguments):
         client.send("tools/call", {"name": name, "arguments": arguments})
@@ -80,6 +83,9 @@ class TyranoManagedTests(unittest.TestCase):
         state = self.wait_state(client, "ready_paused")
         self.assertEqual((state["paused"], state["held"]), (True, []))
         self.assertFalse((self.bridge / "request.json").exists())
+        if frozen := os.environ.get('GAMEQAKIT_TEST_TYRANO_MANAGED_MCP'):
+            for pid in (client.child.pid, state['worker_pid']):
+                self.assertEqual(Path(psutil.Process(pid).exe()).resolve(), Path(frozen).resolve())
         self.assertEqual(admission.file_digest(state["screenshot"]), state["screenshot_sha256"])
         self.rpc(client, "game_bind", directory=str(self.bridge), session_id=state["session_id"], confirm=True)
         self.rpc(client, "control_resume", directory=str(self.bridge), command_id="resume", confirm=True)

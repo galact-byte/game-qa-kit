@@ -4,7 +4,7 @@
 
 #define CHECK(value) do { if (!(value)) throw std::runtime_error(#value); } while (0)
 
-int main() {
+int main() try {
     using namespace GameQa;
     State state(71);
     Command command{71, 1, Kind::Down, 2000, 1200};
@@ -56,5 +56,30 @@ int main() {
     command = {71, 12, Kind::Resume, 10000, 2300};
     CHECK(!state.Poll(command, 2100)); state.Commit(12);
     CHECK(state.paused && state.ack_seq == 10);
+    for (std::uint64_t button = 1; button <= 6; ++button) {
+        State input(71);
+        input.Poll({71, 1, Kind::Resume, 2000, 1200}, 1000);
+        input.Commit(1);
+        CHECK(input.Poll({71, 2, Kind::Down, 2000, 1200, button}, 1000));
+        CHECK(input.button == button);
+        input.Commit(2);
+        CHECK(input.ack_seq == 2);
+        // Replayed input cannot switch the currently held key.
+        input.Poll({71, 2, Kind::Down, 2000, 1200, 7 - button}, 1000);
+        CHECK(input.button == button);
+        input.Poll({71, 3, Kind::Up, 2000, 1200, 0}, 1000);
+        CHECK(!input.held && input.button == 0);
+    }
+    for (std::uint64_t button : {0ULL, 7ULL, 999ULL}) {
+        State input(71);
+        input.Poll({71, 1, Kind::Resume, 2000, 1200}, 1000);
+        input.Commit(1);
+        CHECK(!input.Poll({71, 2, Kind::Down, 2000, 1200, button}, 1000));
+        input.Commit(2);
+        CHECK(input.paused && !input.held && input.button == 0 && input.ack_seq == 1);
+    }
     std::cout << "EasyRPG production bridge state checks passed\n";
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
 }

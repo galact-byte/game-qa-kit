@@ -35,7 +35,7 @@ class EasyRpgAdmissionTests(unittest.TestCase):
         (self.source / 'Map0001.lmu').write_bytes(b'changed')
         with self.assertRaises(ValueError):
             source_digests(self.source)
-        self.assertEqual(len(original), 6)
+        self.assertEqual(len(original), 7)
 
     @unittest.skipUnless(COMPONENTS, 'Requires registered source-built EasyRPG runtime')
     def test_plan_runtime_hashes_and_revalidation(self):

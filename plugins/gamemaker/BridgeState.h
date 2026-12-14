@@ -7,7 +7,7 @@ namespace gameqa_gm {
 struct Binding { char magic[8], token[32]; std::uint32_t pid, version; };
 struct Command {
     char magic[8], token[32];
-    std::uint32_t pid, seq, kind, reserved;
+    std::uint32_t pid, seq, kind, button;
     std::uint64_t lease, hold;
 };
 struct Consumption {
@@ -38,11 +38,12 @@ public:
         if (input) {
             const Command& c=*input;
             const bool newer=c.seq>command.seq;
-            if (std::memcmp(c.magic,"GQKGM02",8) || std::memcmp(c.token,binding.token,32)
+            if (std::memcmp(c.magic,"GQKGM03",8) || std::memcmp(c.token,binding.token,32)
                 || c.pid!=binding.pid || !c.seq || c.seq<command.seq || c.kind<1 || c.kind>5
-                || c.reserved || (c.lease>now && c.lease-now>1500)
+                || (c.kind==2 ? c.button<1 || c.button>3 : c.button!=0)
+                || (c.lease>now && c.lease-now>1500)
                 || (c.kind!=2 && c.hold)
-                || (!newer && (c.kind!=command.kind || c.hold!=command.hold))
+                || (!newer && (c.kind!=command.kind || c.hold!=command.hold || c.button!=command.button))
                 || (newer && c.kind==2 && (paused || c.hold<=now || c.hold-now>1000))) {
                 fault(1); return;
             }
@@ -60,20 +61,19 @@ public:
         }
     }
 
-    void after(bool consumed) {
-        // The caller passes the value produced by normal GML keyboard_check,
-        // after the unmodified Step body has used it for movement.
-        if (consumed!=held) { fault(4); return; }
+    void after(std::uint32_t consumed) {
+        // Report the selected key actually observed by normal GML keyboard_check.
+        if (consumed!=(held ? command.button : 0)) { fault(4); return; }
         ack=command.seq; ack_kind=command.kind;
     }
 
     Consumption snapshot() {
         if (sample==UINT32_MAX) { fault(1); return {}; }
         Consumption result={};
-        std::memcpy(result.magic,"GQSGM02",8); std::memcpy(result.token,binding.token,32);
+        std::memcpy(result.magic,"GQSGM03",8); std::memcpy(result.token,binding.token,32);
         result.pid=binding.pid; result.sample=++sample; result.clock=clock;
         result.command=command.seq; result.ack=ack; result.kind=ack_kind;
-        result.paused=paused; result.held=held; result.reason=reason;
+        result.paused=paused; result.held=held ? command.button : 0; result.reason=reason;
         return result;
     }
 };

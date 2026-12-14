@@ -8,14 +8,20 @@ SCRIPT_SHA256 = '6ca089127a166fedbe0253110636ad28f0c53103fb296c68cfd563cd2f78fb7
 RUNTIME = 'hsp3.exe'
 RUNTIME_SHA256 = '5eeb5ed1bb3f8d7aeac90d35e2f4c1d15f02586a8e8a79484072838b95b7fec8'
 BRIDGE = 'GameQaHsp.dll'
+STORAGE_SCRIPT_SHA256 = '45380d4f7475135ec541aa2f82e235ac9c51d1dc1bad04e1cfa9023efe0cb572'
+
+
+def storage_profile(source):
+    return file_digest(Path(source) / SCRIPT) == STORAGE_SCRIPT_SHA256
 
 
 def source_digests(source):
     root = Path(source)
     no_links(root / SCRIPT)
-    if {item.name for item in root.iterdir()} != {SCRIPT} or file_digest(root / SCRIPT) != SCRIPT_SHA256:
+    actual = file_digest(root / SCRIPT)
+    if {item.name for item in root.iterdir()} != {SCRIPT} or actual not in (SCRIPT_SHA256, STORAGE_SCRIPT_SHA256):
         raise ValueError('仅接受只含登记自写 HSP 字节码的场景目录')
-    return {SCRIPT: SCRIPT_SHA256}
+    return {SCRIPT: actual}
 
 
 def artifact_digests(artifacts):

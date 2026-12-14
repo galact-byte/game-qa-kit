@@ -50,7 +50,7 @@ class FlashManagedTests(unittest.TestCase):
         return mcp(root or self.root, Path(EDGE), command=[portable] if portable else None)
 
     def prepare(self, client):
-        result = self.rpc(client, 'game_inspect', path=str(self.source), destination=str(self.destination))
+        result = self.rpc(client, 'game_inspect', path=str(self.source), artifacts=EDGE, destination=str(self.destination))
         self.assertEqual(result['launch_readiness'], 'ready', result)
         plan = result['plan']
         self.assertEqual(plan['backend'], 'flash_authored')
@@ -140,7 +140,7 @@ class FlashManagedTests(unittest.TestCase):
         bridge = destination / 'bridge'
         with self.connect() as first, self.connect(other) as second:
             ready = self.ready(first)
-            paused = self.rpc(second, 'game_inspect', path=str(self.source), destination=str(destination))['plan']
+            paused = self.rpc(second, 'game_inspect', path=str(self.source), artifacts=EDGE, destination=str(destination))['plan']
             self.rpc(second, 'game_prepare', plan=paused, request_id='prepare-second', confirm=True)
 
             def status():

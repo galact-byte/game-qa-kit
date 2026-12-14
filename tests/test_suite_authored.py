@@ -14,7 +14,7 @@ from PIL import Image
 from gameqakit import admission, route_suite, suite_run
 from gameqakit.sessions import read_json
 from gameqakit.win32 import _pid_path
-from plugins.renpy.prepare import BRIDGE, SCRIPT, EXECUTABLE
+from plugins.renpy.prepare import BRIDGE, SOURCE_SHA256, EXECUTABLE
 from tests.native_input_mcp import mcp, until
 from tests.test_godot_bridge import fixture_pack, RUNTIME as GODOT
 from tests.test_renpy_bridge import RUNTIME as RENPY
@@ -30,7 +30,8 @@ class AuthoredSuiteChecks:
         self.source = self.root / 'source'
         self.source.mkdir()
         if self.engine == 'renpy':
-            shutil.copyfile(BRIDGE.parent / 'samples' / SCRIPT, self.source / SCRIPT)
+            for name in SOURCE_SHA256:
+                shutil.copyfile(BRIDGE.parent / 'samples' / name, self.source / name)
         else:
             fixture_pack(self.source / 'fixture.pck')
         self.original = {p.name: admission.file_digest(p) for p in self.source.iterdir()}

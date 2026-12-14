@@ -2,8 +2,8 @@
   "schema_version": 1,
   "profile_id": "gamemaker-2026.0.0.23-yyc-authored-fixed",
   "artifact_sha256": {
-    "gameqa-gamemaker.exe": "3787431ab05190a24addbd926b3bb266dccd922c2cf025d4622137af941972fb",
-    "data.win": "40f37ea9d0796e974e5bbcd7694ce4207001a8b3de13abeac15767c26e144a24"
+    "gameqa-gamemaker.exe": "41ef8e8c756afc1c94e24708667f252bb3b465ddf7890e8dbca985ff20060d4e",
+    "data.win": "c343b4d78e9d7f3309027e28be41a9b44a82b5a7f5daa42c23ed682fd63913dd"
   },
   "distribution": "Local registered authored build only; no official runtime, SDK or generated engine headers are included in the product package."
 }

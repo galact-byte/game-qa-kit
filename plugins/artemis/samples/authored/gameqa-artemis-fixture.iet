@@ -5,18 +5,26 @@
 [trans type="1" time="1"]
 [lua]
 local M = dofile('GameQaBridge.lua')
+local storage = dofile('GameQaStorage.lua')
 local engine, state
 local x, sample = 80, 0
+local save_down, load_down = false, false
+local storage_result, saves, loads = 'none', 0, 0
+local function releaseKeys()
+    for _,key in ipairs{39,38,40} do engine:overrideKey{key=key} end
+end
 local function refresh()
     state:update(M.readCommand(state),engine:now())
-    if state.desired then engine:overrideKey{key=39,status=4}
-    else engine:overrideKey{key=39} end
+    for _,key in ipairs{39,38,40} do
+        if state.desired and key==state:key() then engine:overrideKey{key=key,status=4}
+        else engine:overrideKey{key=key} end
+    end
 end
 function gameqaFrame()
     if not state then return end
     state.callbacks=(state.callbacks or 0)+1
     local ok=pcall(refresh)
-    if not ok then state:fail('script_error'); engine:overrideKey{key=39} end
+    if not ok then state:fail('script_error'); releaseKeys() end
 end
 function gameqaInit(e)
     engine=e
@@ -28,9 +36,24 @@ end
 function gameqaTick(e)
     -- Check expiry again directly before normal sampling, without moving the scene in the bridge.
     local ok=pcall(refresh)
-    if not ok then state:fail('script_error'); e:overrideKey{key=39} end
-    local down=e:isDown(39)
-    if down then x=math.min(540,x+2) end
+    if not ok then state:fail('script_error'); releaseKeys() end
+    local right, up, load = e:isDown(39), e:isDown(38), e:isDown(40)
+    if right then x=math.min(540,x+2) end
+    if up and not save_down then
+        local saved
+        saved, storage_result = storage.save(x)
+        if saved then saves=saves+1 end
+    end
+    if load and not load_down then
+        local loaded
+        loaded, storage_result = storage.load()
+        if loaded then x=loaded; loads=loads+1 end
+    end
+    save_down, load_down = up, load
+    local progress=assert(io.open('storage-state.tsv','wb'))
+    assert(progress:write(string.format('%d\t%s\t%d\t%d\n',x,storage_result,saves,loads)))
+    assert(progress:close())
+    local down = state:key()==39 and right or state:key()==38 and up or state:key()==40 and load
     sample=sample+1
     e:tag{'lyprop',id='1.1',left=x,top=200}
     local record=state:consumed(down,sample,e:now())

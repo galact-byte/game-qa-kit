@@ -6,7 +6,9 @@
 
 在[通用接入入口](../../docs/GAME-ADMISSION.md)中，游戏目录选择仅含 `gameqa-tyrano-fixture.ks` 的 `plugins/tyrano/samples/`，组件目录选择本机已登记的复制件根目录。准备时只复制固定运行组件和自写样本，不复制原剧情、存档和浏览器数据。启动前复核全部已准备文件，在独立桌面暂停取首图；必须显式恢复才接收输入。黑屏保留已有消费回执、拒绝后续输入并回收本批进程。
 
-受管样本只开放确认和等待；受管存读档未验，后文的存读档结果来自独立桥用例。用户数据和缓存写入会话的 `data/`，证据留在 `bridge/`，结束后不自动删除运行副本。
+受管输入仍只开放确认和等待。固定自写场景在会话根目录通过 `mode.json` 的 `action` 选择 `next`、`qsave` 或 `qload`，再由正常 Enter 输入调用引擎原生推进、quicksave 或 quickload；未提供通用存档导入工具，也不适用于商业工程。缺少模式文件时保持正常推进。
+
+该固定场景使用原生文件保存模式，测试档写入会话的 `runtime/gameqa_tyrano_fixture_tyrano_quick_save.sav`；用户数据和缓存写入会话的 `data/`，证据留在 `bridge/`，结束后不自动删除运行副本。模式文件仅用于自写测试场景，不是普通游戏接入的配置要求；不得向原游戏复制本桥或测试档。
 
 ## 默认静音
 
@@ -41,10 +43,12 @@ $env:TMP = '<E 盘测试临时目录>'
 $env:TEMP = $env:TMP
 $env:GAMEQAKIT_TEST_TYRANO = '<已有复制组件目录>'
 $env:GAMEQAKIT_TEST_EVIDENCE = '<全新测试证据目录>'
-python -B -X utf8 -W error::ResourceWarning -m unittest tests.test_tyrano_managed tests.test_tyrano_bridge -v
+python -B -X utf8 -W error::ResourceWarning -m unittest tests.test_tyrano_managed tests.test_tyrano_bridge tests.test_tyrano_storage -v
 ```
 
-缺少 Windows 或组件目录时，真实运行测试明确跳过，不计为通过。文件存档和 localStorage 都通过正常 Enter 键映射触发引擎 quicksave／quickload，验证同进程和跨进程读取。程序旁 `.sav`、用户数据、缓存及临时文件均在测试目录，原组件摘要另外核对。所有运行副本由测试创建并回收，失败现场及回执图像另存证据目录。
+缺少 Windows 或组件目录时，真实运行测试明确跳过，不计为通过。`tests.test_tyrano_storage` 经受管 MCP 覆盖同进程保存／移位／读回、新会话仅复制自产测试档后的读回、缺档／坏档拒绝、写入失败后继续操作与重新保存，以及暂停松键且不写档。每个用例均创建独立副本，不复制旧桥身份；测试档另存到证据中的 `preserved-saves/`。
+
+设置 `$env:GAMEQAKIT_TEST_TYRANO_MANAGED_MCP = '<本地候选内 GameQA-MCP.exe>'` 后，受管和存读档用例直接启动该冻结 EXE，并核对 MCP 与 worker 的实际进程路径；独立桥用例不受此变量影响。既有独立桥另验文件及 localStorage 模式，不将其结果等同于受管链路。程序旁 `.sav`、用户数据、缓存及临时文件均在测试目录，原组件摘要另外核对。所有运行副本由测试创建并回收，失败现场及回执图像另存证据目录。
 
 自写主进程必须先调用 `configure(app)` 设置路径，再创建窗口并调用 `start(window)`，随后加载自写场景。验证所用的 CLI 为：
 

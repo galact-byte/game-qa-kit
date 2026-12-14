@@ -18,7 +18,7 @@ K.CloseHandle.argtypes = [W.HANDLE]
 K.GetTickCount64.restype = ctypes.c_uint64
 MAGIC = 0x4751414550320001
 FIELDS = ('magic', 'version', 'session', 'request_session', 'seq', 'kind', 'lease_until', 'expires',
-          'ack_seq', 'ack_kind', 'frame', 'held', 'paused', 'pid', 'ready', 'reserved')
+          'ack_seq', 'ack_kind', 'frame', 'held', 'paused', 'pid', 'ready', 'button', 'render_frame')
 
 
 class Channel:
@@ -27,15 +27,15 @@ class Channel:
         self.token = secrets.randbits(63) or 1
         self.seq = 0
         try:
-            self.mapping = K.CreateFileMappingW(W.HANDLE(-1), None, 4, 0, 128, None)
+            self.mapping = K.CreateFileMappingW(W.HANDLE(-1), None, 4, 0, 136, None)
             self.mutex = K.CreateMutexW(None, False, None)
             if not self.mapping or not self.mutex:
                 raise ctypes.WinError(ctypes.get_last_error())
-            self.address = K.MapViewOfFile(self.mapping, 0xF001F, 0, 0, 128)
+            self.address = K.MapViewOfFile(self.mapping, 0xF001F, 0, 0, 136)
             if not self.address:
                 raise ctypes.WinError(ctypes.get_last_error())
-            self.data = (ctypes.c_uint64 * 16).from_address(self.address)
-            self.data[:4] = [MAGIC, 1, self.token, self.token]
+            self.data = (ctypes.c_uint64 * len(FIELDS)).from_address(self.address)
+            self.data[:4] = [MAGIC, 3, self.token, self.token]
             self.data[12] = 1
             for handle in self.handles:
                 os.set_handle_inheritable(handle, True)
@@ -52,7 +52,9 @@ class Channel:
         return dict(GAMEQAKIT_EASYRPG_MAPPING=str(self.mapping), GAMEQAKIT_EASYRPG_MUTEX=str(self.mutex),
                     GAMEQAKIT_EASYRPG_TOKEN=str(self.token))
 
-    def exchange(self, *, kind=None, lease_ms=None):
+    def exchange(self, *, kind=None, lease_ms=None, button=None):
+        if button is not None and (kind != 2 or type(button) is not int or not 1 <= button <= 6):
+            raise ValueError('EasyRPG button requires a registered down command')
         result = K.WaitForSingleObject(self.mutex, 10)
         if result != 0:
             if result == 0x80:
@@ -63,6 +65,7 @@ class Channel:
                 self.seq += 1
                 self.data[3:6] = [self.token, self.seq, kind]
                 self.data[7] = K.GetTickCount64() + 1500
+                self.data[15] = button if button is not None else 0
             if lease_ms is not None:
                 self.data[6] = K.GetTickCount64() + lease_ms if lease_ms > 0 else 0
             return dict(zip(FIELDS, self.data))

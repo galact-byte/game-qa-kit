@@ -72,7 +72,7 @@ class EasyRpgHostTests(unittest.TestCase):
     def test_startup_scene_delay_does_not_start_the_active_frame_watchdog(self):
         host = self.host()
         host.channel.token = 123
-        host.channel.exchange.return_value = dict(session=123, pid=42, frame=61, ready=0)
+        host.channel.exchange.return_value = dict(session=123, pid=42, frame=61, render_frame=61, ready=0)
         host.observe()
         self.assertEqual(host.ui_seq, 0)
         host.channel.exchange.return_value['ready'] = 1
@@ -86,10 +86,11 @@ class EasyRpgHostTests(unittest.TestCase):
         host.ids = {'down': 2, 'up': 3}
         host.active = dict(keyed=True, down_id='down', up_id='up', press=True, release=False)
         host.observer = dict(ready=True)
-        snapshot = dict(session=123,pid=42,frame=10,ready=1,ack_seq=3,ack_kind=3,held=0)
+        snapshot = dict(session=123,pid=42,frame=10,render_frame=10,ready=1,ack_seq=3,ack_kind=3,held=0)
         host.channel.exchange.return_value = snapshot
         host.observe()
         snapshot['frame'] = 11
+        snapshot['render_frame'] = 11
         host.observe()
         self.assertEqual(host.active['release_frame'], 10)
         self.assertEqual(host.active['after_ui'], 10)

@@ -7,8 +7,12 @@ SCRIPT = 'gameqa-renpy-fixture.rpy'
 LAUNCHER = 'Eternum.py'
 EXECUTABLE = 'lib/py3-windows-x86_64/pythonw.exe'
 BRIDGE = Path(__file__).with_name('GameQaBridge.rpy')
-SCRIPT_SHA256 = '579f36057f7d63ac2fa33b11e52107f4beb168863c0de9f9d76ec38780f39944'
+SCRIPT_SHA256 = 'ee56bd6afe90e37f552545683408c4176fc7e15bb07414c178168154db285ce1'
 RUNTIME_SHA256 = 'c603e17b619f48b6ced78bb4e9a61f3beb8883580477fe59e0b630d520cf7942'
+SOURCE_SHA256 = {
+    SCRIPT: SCRIPT_SHA256,
+    '00gameqa-fixture-statements.rpy': '7b85c70f952be0337a235dc063f026d7eb473e511e1a609054a2807ca11594a5',
+}
 
 
 def tree_digests(root):
@@ -24,11 +28,14 @@ def tree_digests(root):
 def source_digests(source):
     root = Path(source)
     no_links(root)
-    path = root / SCRIPT
-    no_links(path)
-    if {item.name for item in root.iterdir()} != {SCRIPT} or file_digest(path) != SCRIPT_SHA256:
-        raise ValueError('仅接受未经修改的 RenPy 自写样本目录')
-    return {SCRIPT: SCRIPT_SHA256}
+    if {item.name for item in root.iterdir()} != set(SOURCE_SHA256):
+        raise ValueError('仅接受完整且未经修改的 RenPy 自写样本目录')
+    for name, digest in SOURCE_SHA256.items():
+        path = root / name
+        no_links(path)
+        if file_digest(path) != digest:
+            raise ValueError('仅接受完整且未经修改的 RenPy 自写样本目录')
+    return dict(SOURCE_SHA256)
 
 
 def runtime_files(artifacts):

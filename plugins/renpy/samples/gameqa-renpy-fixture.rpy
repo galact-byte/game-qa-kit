@@ -1,4 +1,10 @@
 define config.save_directory = "gameqa-renpy-fixture"
+# 交互内会变化的场景状态必须由 default 登记，才能进入存档变量集合。
+default fixture_x = 60
+default fixture_held = False
+default fixture_confirms = 0
+default fixture_cancels = 0
+default fixture_events = []
 init python:
     import json
     import os
@@ -10,11 +16,13 @@ init python:
     config.autosave_on_quit = False
     config.autosave_frequency = None
     config.developer = False
-    fixture_x = 60
-    fixture_held = False
-    fixture_confirms = 0
-    fixture_cancels = 0
-    fixture_events = []
+    # 初始化引擎原生确认界面，跨会话读取仍须正常确认存档来源。
+    layout.defaults()
+    # 原生提示按小画布排版，完整保留警告文字和可见的键盘焦点。
+    style.yesno_prompt_text.size = 12
+    style.yesno_button_text.size = 16
+    style.yesno_button_text.idle_color = "#ffffff"
+    style.yesno_button_text.hover_color = "#ff8020"
     fixture_mp = MultiPersistent("gameqa-renpy-fixture", save_on_quit=False)
     class Fixture(renpy.Displayable):
         def render(self, width, height, st, at):
@@ -40,6 +48,8 @@ init python:
                     if os.path.exists(os.path.join(os.environ["GAMEQA_FIXTURE_ROOT"], "stall")):
                         time.sleep(3)
                     if os.path.exists(os.path.join(os.environ["GAMEQA_FIXTURE_ROOT"], "save")):
+                        # 保留当前显示对象交互中的位置，不回退到 call screen 起点。
+                        renpy.retain_after_load()
                         renpy.save("1-1", "GameQA fixture")
                         persistent.gameqa_fixture = "isolated"
                         renpy.save_persistent()
@@ -60,11 +70,15 @@ init python:
             with open(os.path.join(os.environ["GAMEQA_FIXTURE_ROOT"], "fixture.json"), "w") as stream:
                 json.dump(dict(x=fixture_x, held=fixture_held, confirms=fixture_confirms,
                     cancels=fixture_cancels, events=fixture_events), stream)
+            # 场景已处理取消事件，不能再交给引擎默认菜单。
+            if ev.type in (pygame.KEYDOWN, pygame.KEYUP) and ev.key == pygame.K_ESCAPE:
+                raise renpy.display.core.IgnoreEvent()
             return None
     fixture_displayable = Fixture()
 screen fixture():
     add fixture_displayable
 label main_menu:
-    jump start
+    # 返回引擎的游戏上下文；直接跳转会沿用菜单上下文，无法建立存档回滚记录。
+    return
 label start:
-    call screen fixture
+    gameqa fixture

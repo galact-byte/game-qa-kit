@@ -17,6 +17,42 @@ from gameqakit.desktop import DesktopProcess
 from gameqakit.sessions import write_json
 
 
+def storage_probe_source(text):
+    """从默认自写场景生成独立存读档探针，不改变登记样本。"""
+    replacements = {
+        'pos 15,390': 'storage_result="none" : saves=0 : loads=0 : lastsave=0 : lastload=0 : candidate=0\npos 15,390',
+        '    getkey enter,13 : if enter : menu=1': '''    getkey enter,13
+    if enter & lastsave=0 {
+        bsave "progress.bin",x,4
+        storage_result="saved" : saves+=1
+    }
+    lastsave=enter
+    if enter : menu=1''',
+        '    getkey esc,27 : if esc : menu=0': '''    getkey esc,27
+    if esc & lastload=0 {
+        exist "progress.bin"
+        storage_result="invalid"
+        if strsize=-1 : storage_result="missing"
+        if strsize=4 {
+            bload "progress.bin",candidate,4
+            if candidate>=0 & candidate<=615 {
+                x=candidate : loads+=1 : storage_result="loaded"
+            }
+        }
+    }
+    lastload=esc
+    if esc : menu=0''',
+        '    color 0,100,200': '    pos 15,90 : mes "storage="+storage_result+" saves="+saves+" loads="+loads\n    color 0,100,200',
+        '    notesel result': r'''    result=strmid(result,0,strlen(result)-1)+",\"storage_result\":\""+storage_result+"\",\"saves\":"+saves+",\"loads\":"+loads+"}"
+    notesel result''',
+    }
+    for old, new in replacements.items():
+        if text.count(old) != 1:
+            raise ValueError('HSP fixture marker changed: ' + old)
+        text = text.replace(old, new)
+    return text
+
+
 def run(runtime, compiler, plugin, work, *, common, desktop_mismatch=False, wait_loop=False):
     work.mkdir(parents=True, exist_ok=False)
     app = work / 'app'

@@ -50,7 +50,10 @@ def build(generated, data, output, vsdevcmd):
         raise ValueError('Unregistered Step layout')
     text = text.replace('#include "pch.hpp"', '#include "pch.hpp"\n#include "Bridge.h"')
     text = text.replace(anchor, anchor + '\ngameqa_gm::bridge().before();')
-    text = text.replace(ending, ';\ngameqa_gm::bridge().after(BOOL_RValue(*sWself_probe_right));\n}\n#endif')
+    text = text.replace(ending, ';\ngameqa_gm::bridge().after('
+                        '(BOOL_RValue(*sWself_probe_right) ? 1u : 0u) | '
+                        '(BOOL_RValue(*sWself_probe_confirm) ? 2u : 0u) | '
+                        '(BOOL_RValue(*sWself_probe_cancel) ? 3u : 0u));\n}\n#endif')
     step.write_text(text, encoding='utf-8')
     command = output / 'build.cmd'
     command.write_text('@echo off\ncall "' + str(vsdevcmd) + '" -host_arch=amd64 -arch=amd64\n'

@@ -46,6 +46,8 @@ func _initialize():
     if main_loop != "SceneTree":
         quit(2)
         return
+    # 引擎安全保存使用原生替换，避免 Windows DirAccess 的先删后移路径。
+    OS.set_use_file_access_save_and_swap(true)
     for name in ["results", "screenshots"]:
         if DirAccess.make_dir_recursive_absolute(directory.path_join(name)) != OK:
             quit(2)
@@ -80,14 +82,27 @@ func _read(name: String, retry_open := false) -> Dictionary:
     return parsed.data
 
 func _write(name: String, value: Dictionary) -> bool:
+    return _write_buffer(name, JSON.stringify(value).to_utf8_buffer())
+
+func _write_buffer(name: String, payload: PackedByteArray) -> bool:
+    if payload.is_empty():
+        return false
     var target = directory.path_join(name)
-    var stream = FileAccess.open(target + ".part", FileAccess.WRITE)
+    var stream = FileAccess.open(target, FileAccess.WRITE)
     if stream == null:
         return false
-    stream.store_string(JSON.stringify(value))
+    stream.store_buffer(payload)
     var success = stream.get_error() == OK
     stream.close()
-    return success and DirAccess.rename_absolute(target + ".part", target) == OK
+    if not success:
+        return false
+    # 安全保存的关闭接口不返回替换错误；读回精确内容后才报告发布成功。
+    var published = FileAccess.open(target, FileAccess.READ)
+    if published == null:
+        return false
+    var matches = published.get_length() == payload.size() and published.get_buffer(payload.size()) == payload
+    published.close()
+    return matches
 
 func _pause_id() -> String:
     var value = _read("pause.json")
@@ -285,8 +300,7 @@ func _ensure_render():
         RenderingServer.force_draw(false)
 
 func _save_image(image: Image, relative: String) -> bool:
-    var target = directory.path_join(relative)
-    return image.save_png(target + ".part") == OK and DirAccess.rename_absolute(target + ".part", target) == OK
+    return _write_buffer(relative, image.save_png_to_buffer())
 
 func _image_usable(image: Image) -> bool:
     var width = image.get_width()

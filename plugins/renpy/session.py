@@ -30,8 +30,10 @@ class RenpySession:
         artifacts = Path(self.plan['artifacts'])
         expected = recipe.runtime_files(artifacts)
         files = {name: artifacts / name for name in expected}
-        for source, digest in ((Path(self.plan['source']) / recipe.SCRIPT, recipe.SCRIPT_SHA256),
-                               (recipe.BRIDGE, self.plan['artifact_digests'][recipe.BRIDGE.name])):
+        sources = [(Path(self.plan['source']) / name, digest)
+                   for name, digest in self.plan['source_digests'].items()]
+        sources.append((recipe.BRIDGE, self.plan['artifact_digests'][recipe.BRIDGE.name]))
+        for source, digest in sources:
             name = 'game/' + source.name
             files[name] = source
             expected[name] = digest

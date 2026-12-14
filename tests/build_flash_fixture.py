@@ -62,11 +62,10 @@ def frame_actions(frame):
     return tag(12, trace + code + action(0x9d, pack('<h', len(up) + len(jump))) + up + jump + down + b'\0')
 
 
-body = rect(320 * 20, 240 * 20) + pack('<HH', 6 * 256, 2)
-body += tag(9, bytes((35, 62, 95)))
-body += shape(1, 32 * 20, 32 * 20, (80, 240, 100))
-body += shape(2, 24 * 20, 18 * 20, (242, 106, 42))
-body += tag(39, pack('<HH', 3, 1) + place(1, 0, 0, 1) + tag(1) + tag(0))
-body += place(1, 40, 100, 3, 'marker') + place(2, 32, 24, 2) + frame_actions(1) + tag(1)
-body += place(2, 95, 24) + frame_actions(2) + tag(1) + tag(0)
-Path(sys.argv[1]).write_bytes(b'FWS\x07' + pack('<I', 8 + len(body)) + body)
+def build(destination):
+    from tests.build_flash_storage_fixture import build as storage_fixture
+    storage_fixture(destination, managed=True)
+
+
+if __name__ == '__main__':
+    build(sys.argv[1])

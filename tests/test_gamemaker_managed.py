@@ -35,7 +35,7 @@ class GameMakerManagedTests(unittest.TestCase):
         self.destination=self.root/'session'; self.bridge=self.destination/'bridge'
         if evidence:=os.environ.get('GAMEQAKIT_TEST_EVIDENCE'):
             self.addCleanup(shutil.copytree,self.root,Path(evidence)/self._testMethodName,
-                            dirs_exist_ok=True,ignore=shutil.ignore_patterns('*.exe','*.dll','tmp','savedata'))
+                            dirs_exist_ok=True,ignore=shutil.ignore_patterns('*.exe','*.dll','tmp'))
 
     def connect(self,root=None):
         portable=os.environ.get('GAMEQAKIT_TEST_PORTABLE_MCP')
@@ -108,6 +108,43 @@ class GameMakerManagedTests(unittest.TestCase):
             self.stop(client)
         ended=read_json(self.bridge/'termination.json')
         self.assertFalse(any(_pid_path(pid) for pid in (ready['pid'],ready['worker_pid'],client.child.pid,*ended['capture_worker_pids'])))
+
+    def test_native_save_overwrite_and_load_restores_position(self):
+        with self.connect() as client:
+            ready = self.ready(client)
+            actions = []
+
+            def action(ident, kind, duration=80):
+                result = self.rpc(client, 'control_action', directory=str(self.bridge), action=kind,
+                                  duration_ms=duration, command_id=ident, confirm=True)
+                if kind != 'wait':
+                    self.assertTrue(result['press_consumed'] and result['release_consumed'], result)
+                actions.append(dict(id=ident, result=result))
+                return marker(self.bridge / result['screenshot'])
+
+            self.move(client, 'before-save', 180)
+            saved_x = action('save-first', 'confirm')
+            slots = list((self.destination / 'savedata').rglob('gameqa-slot-1.json'))
+            self.assertEqual(len(slots), 1)
+            slot = slots[0]
+            first = slot.read_bytes()
+            self.move(client, 'before-overwrite', 180)
+            saved_x = action('save-overwrite', 'confirm')
+            self.assertNotEqual(slot.read_bytes(), first)
+            self.move(client, 'after-overwrite', 180)
+            moved_x = action('moved', 'wait')
+            self.assertGreater(moved_x, saved_x)
+            self.assertEqual(action('load-slot', 'cancel'), saved_x)
+            unchanged = slot.read_bytes()
+            self.rpc(client, 'control_pause', directory=str(self.bridge))
+            until(lambda: read_json(self.bridge / 'status.json').get('paused'), seconds=2)
+            self.rpc(client, 'control_action', directory=str(self.bridge), action='confirm', duration_ms=80,
+                     command_id='paused-save', confirm=True, expect_error=True)
+            self.assertEqual(slot.read_bytes(), unchanged)
+            write_json(self.root / 'native-storage.json', dict(saved_x=saved_x, moved_x=moved_x,
+                       restored_x=saved_x, slot=str(slot.relative_to(self.destination)), actions=actions))
+            self.stop(client)
+        self.assertFalse(_pid_path(ready['pid']) or _pid_path(ready['worker_pid']))
 
     def test_capture_failure_preserves_consumption_and_confirms_release(self):
         with self.connect() as client:

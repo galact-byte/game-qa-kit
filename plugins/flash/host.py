@@ -9,8 +9,12 @@ from PIL import Image
 from gameqakit.admission import file_digest
 from gameqakit.duration_host import Supervisor
 from .prepare import EDGE_FILES, RUNTIME
+from .storage import READ_SAVE, export_sol
 
-RIGHT = dict(key='ArrowRight', code='ArrowRight', windowsVirtualKeyCode=39, nativeVirtualKeyCode=39)
+KEYS = {name: dict(key='Arrow' + name.title(), code='Arrow' + name.title(),
+                  windowsVirtualKeyCode=code, nativeVirtualKeyCode=code)
+        for name, code in (('right', 39), ('up', 38), ('down', 40))}
+KEY_MARKERS = {'right': 80, 'up': 144, 'down': 208}
 GREEN = (80, 240, 100)
 ORANGE = (242, 106, 42)
 
@@ -29,15 +33,27 @@ def landmarks(data):
         return positions[0][0], positions[1][0]
 
 
+def storage_landmarks(data):
+    with Image.open(BytesIO(data)) as image:
+        image = image.convert('RGB')
+        positions = ([x for x in (40, 128, 216) if image.getpixel((x + 4, 164)) == (64, 160, 255)],
+                     [x for x in (16, 40, 64, 88, 112, 136) if image.getpixel((x + 4, 204)) == (170, 100, 240)],
+                     [x for x in (16, 80, 144, 208) if image.getpixel((x + 4, 224)) == (250, 220, 64)])
+        if any(len(values) != 1 for values in positions):
+            raise ValueError('Flash 画布缺少进度或按键色块')
+        return tuple(values[0] for values in positions)
+
+
 class FlashSupervisor(Supervisor):
     engine = 'flash'
     runtime_sha256 = EDGE_FILES[RUNTIME]
     actions = ('move', 'wait')
     button = 'right'
 
-    def __init__(self, browser, directory, session, tab):
+    def __init__(self, browser, directory, session, tab, *, origin=None, imported=False):
         super().__init__(browser.host, directory, session)
         self.browser, self.tab = browser, tab
+        self.storage_origin, self.native_save_imported = origin, imported
         self.pending_frame = None
         self.last_requested = 0
         self.marker = None
@@ -46,7 +62,12 @@ class FlashSupervisor(Supervisor):
 
     def state(self):
         muted = '--mute-audio' in self.browser.host.argv
-        return {**super().state(), 'observation_error': self.observation_error,
+        state = super().state()
+        state['buttons'] = list(KEYS)
+        if state['held']:
+            state['held'] = [self.active['request']['payload']['direction']]
+        return {**state, 'observation_error': self.observation_error,
+                'storage_origin': self.storage_origin, 'native_save_imported': self.native_save_imported,
                 'audio_muted': muted, 'audio_policy': 'chromium-mute-audio' if muted else 'unmuted'}
 
     def capture_fault(self, error):
@@ -60,7 +81,8 @@ class FlashSupervisor(Supervisor):
 
     def send(self, _ident, kind):
         if kind != 'close':
-            key = {**RIGHT, 'type': 'rawKeyDown' if kind == 'down' else 'keyUp'}
+            direction = self.active['request']['payload']['direction']
+            key = {**KEYS[direction], 'type': 'rawKeyDown' if kind == 'down' else 'keyUp'}
             self.active[kind + '_future'] = self.browser.submit('Input.dispatchKeyEvent', key, session=self.tab)
 
     def start_capture(self, _ident=None, _purpose=None):
@@ -80,6 +102,7 @@ class FlashSupervisor(Supervisor):
         try:
             data = b64decode(future.result()['data'], validate=True)
             x, marker = landmarks(data)
+            storage_x, storage_result, key_marker = storage_landmarks(data)
         except (OSError, ValueError, RuntimeError) as exc:
             if self.observation_seq:
                 self.capture_fault(exc)
@@ -116,12 +139,15 @@ class FlashSupervisor(Supervisor):
         active = self.active
         if not active or not active['keyed']:
             return
-        if down is not None and down is active.get('down_future') and x == 128 and not active['press']:
+        active['storage_x'], active['storage_result'] = storage_x, storage_result
+        direction = active['request']['payload']['direction']
+        if (down is not None and down is active.get('down_future')
+                and key_marker == KEY_MARKERS[direction] and not active['press']):
             down.result()
             active['press'] = True
             active['until'] = self.last_capture + active['request']['payload']['duration_ms'] / 1000
             active['pressed_screenshot'] = self.observation
-        if (up is not None and up is active.get('up_future') and x == 40
+        if (up is not None and up is active.get('up_future') and key_marker == 16 and x == 40
                 and active['press'] and not active['release']):
             up.result()
             active['release'] = True
@@ -131,11 +157,34 @@ class FlashSupervisor(Supervisor):
         if active:
             complete = active['release'] if active['keyed'] else time.monotonic() >= active['until']
             if complete and self.observation_seq > active['request']['after_observation_seq']:
+                if (not active['error'] and active['request']['payload'].get('direction') == 'up'
+                        and not active.get('exported')):
+                    if not self.lease_valid():
+                        self.interrupt('存档导出前租约失效')
+                    elif active.get('storage_result') != 40:
+                        self.interrupt('Flash 原生保存未成功')
+                    elif 'storage_future' not in active:
+                        active['storage_future'] = self.browser.submit('Runtime.evaluate', {
+                            'expression': READ_SAVE, 'returnByValue': True}, session=self.tab)
+                        active['storage_started'] = time.monotonic()
+                        return
+                    elif not active['storage_future'].done():
+                        return
+                    else:
+                        try:
+                            response = active['storage_future'].result()
+                            export_sol(self.directory.parent / 'data', response['result'].get('value'),
+                                       expected=active['storage_x'])
+                            active['exported'] = True
+                        except (OSError, ValueError, RuntimeError) as error:
+                            self.interrupt('Flash 原生存档导出失败：' + str(error))
                 capture = f"screenshots/{active['request']['id']}.png"
                 shutil.copyfile(self.directory / self.observation, self.directory / capture)
                 self.finish(dict(screenshot=capture,
                                  screenshot_sha256=file_digest(self.directory / capture),
-                                 pressed_screenshot=active.get('pressed_screenshot')))
+                                 pressed_screenshot=active.get('pressed_screenshot'),
+                                 storage_x=active.get('storage_x'), storage_result=active.get('storage_result'),
+                                 native_save_exported=active.get('exported', False)))
         if self.stopping is not None and not self.active:
             self.reason = 'stop_requested'
             self.target.close()
@@ -150,6 +199,8 @@ class FlashSupervisor(Supervisor):
         if self.pending_frame and now - self.pending_frame[1] >= 3:
             return 'capture_timeout'
         active = self.active
+        if active and active.get('storage_started') is not None and now - active['storage_started'] >= 1:
+            self.interrupt('Flash 原生存档导出超时')
         if active and active['keyed'] and not active['press'] and now - active['started'] >= 1:
             self.capture_fault('press_not_confirmed')
         if self.observation_seq and not self.error and now - self.changed >= 1:

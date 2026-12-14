@@ -10,6 +10,11 @@ RUNTIME = "godot-runtime.exe"
 BRIDGE = Path(__file__).with_name("GameQaBridge.gd").resolve()
 PACK_SHA256 = "3f919ad24862ef86a32c857d9e62b880bab510d84cccbe1fa6747a68443c3f6c"
 RUNTIME_SHA256 = "2a2ffce588f342dc40d4d913da7682bfda24fb986c543b1bf88afe69fe1e7aab"
+STORAGE_PACK_SHA256 = 'f94c9f2d2dbfe738badbe53d969c65dbd28f4271025012ed5d7f4cff955cc682'
+
+
+def storage_profile(source):
+    return sys.platform == 'win32' and file_digest(Path(source) / PACK) == STORAGE_PACK_SHA256
 
 
 def component():
@@ -34,7 +39,8 @@ def source_digests(source):
     no_links(source)
     if {path.name for path in source.iterdir()} != {PACK}:
         raise ValueError("自写样本目录必须只有 fixture.pck")
-    return {PACK: checked_digest(source / PACK, component()['pack_sha256'])}
+    expected = STORAGE_PACK_SHA256 if storage_profile(source) else component()['pack_sha256']
+    return {PACK: checked_digest(source / PACK, expected)}
 
 
 def artifact_digests(artifacts):

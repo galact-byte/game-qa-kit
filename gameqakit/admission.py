@@ -168,6 +168,13 @@ def inspect(path, *, artifacts=None, checkpoint=None):
         else:
             block('missing_artifact', '尚未选择已有原生宿主和控制桥。', 'artifacts', '选择已有构建目录，无需重新安装。')
         result['launch_readiness'] = 'blocked' if result['blockers'] else 'ready'
+    native_engines = {'godot4': 'godot', 'hsp_authored_candidate': 'hsp3', 'unity_mono': 'unity_mono'}
+    if result['launch_readiness'] == 'ready' and result['engine'] in native_engines:
+        from .native_checkpoint import _recipe
+        if _recipe(native_engines[result['engine']]).storage_profile(result['root']):
+            result['storage_probe'] = True
+            if 'storage' not in result['profile_id']:
+                result['profile_id'] = result['profile_id'].removesuffix('-fixed') + '-storage-fixed'
     if checkpoint is not None:
         try:
             if result['engine'] == 'rpgmaker_vxace':
@@ -177,11 +184,20 @@ def inspect(path, *, artifacts=None, checkpoint=None):
                 from plugins.rpgmaker_js.prepare import checkpoint_snapshot
                 result['checkpoint'] = checkpoint_snapshot(checkpoint, engine=result['engine'],
                     source=result['root'], artifacts=artifacts)
+            elif result.get('adapter') in ('easyrpg_authored', 'gamemaker_authored'):
+                from .authored_checkpoint import checkpoint_snapshot
+                engine = 'easyrpg' if result['adapter'] == 'easyrpg_authored' else 'gamemaker'
+                result['checkpoint'] = checkpoint_snapshot(checkpoint, engine=engine,
+                    source=result['root'], artifacts=artifacts)
+            elif result.get('storage_probe'):
+                from .native_checkpoint import checkpoint_snapshot
+                result['checkpoint'] = checkpoint_snapshot(checkpoint, engine=native_engines[result['engine']],
+                    source=result['root'], artifacts=artifacts)
             else:
-                raise ValueError('unsupported_checkpoint_engine：仅已登记 VX Ace、MV 和 MZ 工程支持检查点')
+                raise ValueError('unsupported_checkpoint_engine：此固定构建未登记停机检查点')
         except (OSError, ValueError) as exc:
             block('checkpoint_not_ready', str(exc), 'checkpoint',
-                  '选择独立测试检查点目录：VX Ace 仅 1—7 号档；MV/MZ 还需对应 global 索引，不带其他文件。')
+                  'VX Ace 仅 1—7 号测试档；MV/MZ 还需 global 索引。固定自写存读档探针须选择正常停止、含自产档和来源记录的完整会话，不接收裸档。')
             result['launch_readiness'] = 'blocked'
     return result
 
@@ -202,6 +218,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                        changes=['仅复制登记的自写 RM2K 场景与独立源码运行时，不带商业工程或原存档',
                                 '独立桌面、软件渲染、零输入等首图；配置、存档与临时文件留在会话内',
                                 '按正常游戏逻辑消费输入后回执；结束进程树并复核原样本与运行时'])
+        _authored_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] == 'bakin_candidate':
         from plugins.bakin import prepare as bakin
@@ -226,6 +243,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                                 '独立桌面挂起创建，先绑定会话和目标，再恢复；有效首图前保持输入暂停',
                                 '普通 keyboard_check 消费后分别确认按下和松开；不发送用户桌面输入',
                                 '结束自有进程树并复核原工程与组件；独立桌面不等于文件系统沙箱'])
+        _authored_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] == 'artemis_authored_candidate':
         from plugins.artemis import prepare as artemis
@@ -254,7 +272,8 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
         from plugins.unity import prepare as unity
         profile = unity.build_profile(source)
         copied_progress = profile['input_backend'] == 'rewired'
-        payload = dict(schema_version=1, backend=profile['backend'], unity_profile=profile['profile_id'], source=str(source),
+        payload = dict(schema_version=1, backend=profile['backend'], engine=result['engine'],
+                       unity_profile=profile['profile_id'], source=str(source),
                        destination=str(destination), artifacts=str(artifacts),
                        source_digests=unity.source_digests(source),
                        artifact_digests=unity.artifact_digests(artifacts, input_system=profile['input_backend'] == 'input_system',
@@ -269,6 +288,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                                 '随机产品标识使用目录联接将 LocalLow 游戏数据留在 QA 会话内',
                                 '启动后确认输入暂停、松键及有效引擎首图；不宣称停止 Unity 仿真',
                                 '结束自有进程，核对原目录、原存档和 PlayerPrefs；移除自有联接，保留新进度'])
+        _native_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] in ('rpgmaker_mv', 'rpgmaker_mz'):
         from plugins.rpgmaker_js import prepare as rpgmaker
@@ -342,6 +362,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                                 ('使用不激活窗口和会话内用户目录；暂停等首图，不自动输入' if sys.platform == 'darwin'
                                  else '使用独立桌面和会话内用户目录；暂停等首图，不自动输入'),
                                 '结束自有进程，保留截图和回执；不支持商业游戏'])
+        _native_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] == 'renpy_authored_candidate':
         from plugins.renpy import prepare as renpy
@@ -396,6 +417,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                        data_policy='blank-authored-hsp-private-output', desktop='private',
                        changes=['仅复制登记的自写字节码、固定运行时和本机构建的控制桥',
                                 '使用独立桌面，等待暂停首图，保留截图、回执和隔离副本'])
+        _native_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     keys = ('game.exe', 'game.ini', 'data.dts', 'runtime.rts', 'system.dat', 'environment.evs')
     payload = dict(schema_version=1, backend='native_input', source=str(source),
@@ -409,6 +431,29 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                             '结束自有进程并核对基线，保留副本及可能的新进度',
                             '新入口独占动作客户端，不与旧客户端同时控制同一桥'])
     return {**payload, 'fingerprint': fingerprint(payload)}
+
+
+def _native_checkpoint_plan(payload, inspected, destination):
+    if not inspected.get('storage_probe'):
+        return
+    validate_destination(payload['artifacts'], destination)
+    payload.update(storage_probe=True, profile_id=inspected['profile_id'],
+                   data_policy='blank-authored-native-storage-probe-private')
+    payload['changes'].append('仅登记的固定自写探针通过正常输入保存和读回；自产档留在会话内，不导入任意游戏存档')
+    checkpoint = inspected.get('checkpoint')
+    if checkpoint is not None:
+        validate_destination(checkpoint['directory'], destination)
+        payload.update(checkpoint=checkpoint, data_policy='checkpoint-authored-native-single-save-private')
+        payload['changes'].append('只读核验正常停机记录、精确进程身份及来源摘要，仅复制所列自产档到全新会话；旧会话和原档不写回')
+
+
+def _authored_checkpoint_plan(payload, inspected, destination):
+    checkpoint = inspected.get('checkpoint')
+    if checkpoint is not None:
+        validate_destination(checkpoint['directory'], destination)
+        payload['checkpoint'] = checkpoint
+        payload['data_policy'] = 'checkpoint-authored-slot-1-private-runtime'
+        payload['changes'].append('只读核验已停止样本的自产槽 1 与来源记录；准备阶段复制后生成完整性基线，不覆盖旧会话或原档')
 
 
 def revalidate_plan(plan):

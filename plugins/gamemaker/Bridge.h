@@ -43,14 +43,18 @@ public:
         if (root.back()!=L'\\' && root.back()!=L'/') root+=L"/";
         Binding binding={};
         if (read_exact(root+L"session.bin",&binding,sizeof(binding))!=1
-            || std::memcmp(binding.magic,"GQBGM02",8) || binding.version!=2
+            || std::memcmp(binding.magic,"GQBGM03",8) || binding.version!=3
             || binding.pid!=GetCurrentProcessId()) return;
         for (char ch:binding.token) if (!((ch>='0' && ch<='9') || (ch>='a' && ch<='f'))) return;
         state=std::make_unique<State>(binding);
     }
 
+    static void clear_keys() {
+        _IO_KeyDown[VK_RIGHT]=_IO_KeyDown[VK_RETURN]=_IO_KeyDown[VK_ESCAPE]=false;
+    }
+
     void before() {
-        _IO_KeyDown[VK_RIGHT]=false;
+        clear_keys();
         if (!state) return;
         const auto now=GetTickCount64();
         bool processed=false;
@@ -77,11 +81,14 @@ public:
             }
             state->tick(nullptr,now);
         }
-        _IO_KeyDown[VK_RIGHT]=state->held;
+        if (state->held) {
+            constexpr unsigned keys[]={VK_RIGHT,VK_RETURN,VK_ESCAPE};
+            _IO_KeyDown[keys[state->command.button-1]]=true;
+        }
     }
 
-    void after(bool consumed) {
-        if (!state) { _IO_KeyDown[VK_RIGHT]=false; return; }
+    void after(std::uint32_t consumed) {
+        if (!state) { clear_keys(); return; }
         state->after(consumed);
         const auto record=state->snapshot();
         const auto destination=root+L"consumed."+std::to_wstring(record.sample)+L".bin";
@@ -95,7 +102,7 @@ public:
             ok=CloseHandle(file) && ok;
         }
         if (!ok || !MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)) {
-            state->fault(4); _IO_KeyDown[VK_RIGHT]=false; DeleteFileW(temporary.c_str());
+            state->fault(4); clear_keys(); DeleteFileW(temporary.c_str());
             return;
         }
         if (record.sample>2)

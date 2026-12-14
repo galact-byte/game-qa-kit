@@ -15,6 +15,22 @@ IL2CPP 不是输入后端。当前 IL2CPP 构建接新 Input System；IL2CPP 旧
 
 旧 Input 后端同时处理直接调用与预先保存的 Input 委托；鼠标／触摸配置和未启用传感器提供中性状态，不能把传感器读取算作消费动作。新 Input System 后端在输入更新之前投递状态，安装时隔离既有设备，接管期间隔离新增的外部设备，卸载时清理自己的设备并恢复原设备状态。
 
+## 固定自写探针的受管停机 checkpoint
+
+仅 Unity 2020.3.7f1 Mono／旧 Input 的精确登记存读档程序集新增受管入口。通过 `game_inspect` 的 `checkpoint` 指定已正常停止的旧受管目录；来源、格式／摘要、桥与 worker 身份及退出核验后，只复制 `savedata/progress.json` 到全新准备目录并建立启动基线。确认键保存、取消键读取；新会话仍须正常读取，不自动回放旧动作。不接收裸档、任意程序集或准备后塞档。
+
+`tests.test_native_checkpoint_managed.UnityNativeCheckpointManagedTests` 在源码与新 Windows 本地候选实际冻结 MCP 各通过 3 项、无跳过，两链 24 张动作图已查看。覆盖保存停机、新会话读回后继续、缺档／坏档／额外档／错身份拒绝及恢复、准备后改档拒启和控制端退出回收。三引擎共用公共回归 89 项只计一次。早期 BepInEx 程序集读取失败及首次画面前桥心跳过期仍未归因，后续通过不追认修复。身份、输入、完整性与期限守卫不变；商业、其他后端／平台、长期及真人并发未验。后续 `tests.test_suite_native_checkpoint.UnityCheckpointSuiteTests` 已在源码与同一候选实际冻结 MCP 各通过 4 项，无跳过：三路线两轮、跨批审图、取消、失败后新副本及来源档变化拒绝均已核对，两链 62 张动作图和 38 对审阅记录已检查。公共套件／checkpoint 回归 45 项只计一次。套件深目录曾报程序集读取失败，文件在位且摘要不变，缩短测试目录后的对照通过，不代表产品长路径支持已修复；仅新增测试，未改产品或重建候选，证据见 `<三引擎checkpoint套件验证目录>/HANDOFF.md`。证据见 `<三引擎受管存读档验证目录>/HANDOFF.md`，本地候选尚未发布。
+
+## 自写探针的原生存读档（此前独立桥验证）
+
+Windows Unity 2020.3.7f1 Mono／旧 Input 的可选测试探针通过正常确认／取消键调用 `JsonUtility` 与文件接口保存、读取位置。仅 `tests/unity_smoke.py` 的 `storage_probe=True` 编译路径启用；默认探针、已登记程序集和产品准入不变，不提供通用受管 MCP 存档导入。
+
+`tests/test_unity_storage.py` 在源码桥和同一 Windows 本地候选随包桥各通过 4 项，无跳过：同进程读回与重复保存、新独立桥会话读回、缺失／损坏档拒绝后继续移动，以及写入失败后恢复。两链 70 张动作图已查看；受影响回归 92 项中 85 通过、7 项环境跳过，零失败。默认输入探针的六张动作图、暂停松键及退出另验。
+
+复测须设置 `GAMEQAKIT_TEST_UNITY_STORAGE_SOURCE` 和 `GAMEQAKIT_TEST_UNITY_STORAGE_LOADER` 指向已核查的固定自写来源与匹配加载器，再运行 `python -m unittest tests.test_unity_storage -v`；每用例新建副本及独立产品标识，测试档仅写该用例明确指定的目录。未配置环境时跳过，不算通过。本批尚未发布，不代表商业、其他后端／平台、长期或真人并发验收。
+
+实际 MCP 链另由 `tests.test_native_storage_mcp.UnityStorageMcpTests` 补验：源码 `gameqakit.mcp_server` 与既有 Windows 候选 `GameQA-MCP.exe` 各通过 4 项，无跳过，覆盖保存／覆写／读回、新桥会话读取、缺档／坏档拒绝和写入失败后的恢复。两链 90 张动作图已查看，暂停、解绑与游戏／MCP 退出另核对。与 Godot／HSP 共用的 34 项公共回归仅计一次。仅显式绑定的可选独立桥探针，不改变默认登记程序集、产品桥或准入范围，不提供通用受管存档导入；证据见 `<原生存读档MCP验证目录>/HANDOFF.md`，尚未发布。
+
 ## 安全与回执
 
 - 初始暂停。核对精确路径、PID、会话和实际线程桌面；普通 `Default` 桌面不启用输入。

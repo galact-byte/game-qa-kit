@@ -4,6 +4,10 @@ local State = {}
 State.__index = State
 local MOD = 2147483648
 local function remaining(deadline, now) return (deadline - now) % MOD end
+local function is_press(kind) return kind==2 or kind==6 or kind==7 end
+function State:key()
+    return self.kind==6 and 38 or self.kind==7 and 40 or 39
+end
 local function integer(text)
     local n = tonumber(text)
     if not n or n < 0 or n >= MOD or n ~= math.floor(n) or tostring(n) ~= text then return nil end
@@ -23,11 +27,11 @@ function State:update(raw, now)
     if type(raw)~='string' or #raw>512 then self:fail('invalid'); return end
     local token,pid,seq,kind,lease,hold=raw:match('^GQA1 ([a-f0-9]+) (%d+) (%d+) (%d+) (%d+) (%d+)\n$')
     pid,seq,kind,lease,hold=integer(pid),integer(seq),integer(kind),integer(lease),integer(hold)
-    if token~=self.session or pid~=self.pid or not seq or seq<1 or not kind or kind<1 or kind>5
-        or not lease or not hold or seq<self.seq or (kind~=2 and hold~=0) then self:fail('invalid'); return end
+    if token~=self.session or pid~=self.pid or not seq or seq<1 or not kind or kind<1 or kind>7
+        or not lease or not hold or seq<self.seq or (not is_press(kind) and hold~=0) then self:fail('invalid'); return end
     local lease_left=remaining(lease,now)
     if lease_left>1500 and lease_left<MOD/2 then self:fail('invalid'); return end
-    if kind==2 then
+    if is_press(kind) then
         local left=remaining(hold,now)
         if left>1000 and left<MOD/2 then self:fail('invalid'); return end
     end
@@ -38,7 +42,7 @@ function State:update(raw, now)
         if kind==1 then
             if self.closed then self:fail('invalid'); return end
             self.paused,self.desired,self.reason=false,false,'none'
-        elseif kind==2 then
+        elseif is_press(kind) then
             if self.paused or self.closed then self:fail('invalid'); return end
             self.reason='none'
         else
@@ -47,8 +51,8 @@ function State:update(raw, now)
             if kind==5 then self.closed=true end
         end
     end
-    if kind<=2 and (lease_left==0 or lease_left>1500) then self:fail('lease_expired'); return end
-    if kind==2 and not self.paused then
+    if (kind==1 or is_press(kind)) and (lease_left==0 or lease_left>1500) then self:fail('lease_expired'); return end
+    if is_press(kind) and not self.paused then
         local left=remaining(self.hold,now)
         self.desired=left>0 and left<=1000
         if not self.desired then self.reason='action_expired' end
@@ -56,7 +60,7 @@ function State:update(raw, now)
 end
 function State:consumed(down, sample, now)
     self.held=down
-    local expected=self.kind==2 and self.desired and not self.paused
+    local expected=is_press(self.kind) and self.desired and not self.paused
     if self.pending and down==expected then
         self.ack_seq,self.ack_kind,self.pending=self.seq,self.kind,false
     end

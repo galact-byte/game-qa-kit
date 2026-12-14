@@ -41,4 +41,4 @@ end
                 path=Path(evidence); path.mkdir(parents=True,exist_ok=True)
                 shutil.copyfile(root/'lua-results.txt',path/'lua-results.txt')
             self.assertEqual([line for line in lines if not line.startswith('PASS ')],[], '\n'.join(lines))
-            self.assertEqual(len(lines),22)
+            self.assertEqual(len(lines),26)

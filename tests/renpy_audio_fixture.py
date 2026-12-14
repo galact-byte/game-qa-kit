@@ -61,6 +61,9 @@ init python:
             state["expected"] = _ap_preferences()
         names = ("music", "sound", "voice", "movie", "gameqa_custom")
         if state["phase"] == "raised":
+            # 读档恢复交互起点的音频上下文，外部探针状态不回滚；重新发起迟播以验证读档后的原生增益。
+            if renpy.music.get_playing(channel="gameqa_late") is None:
+                renpy.music.play("probe.wav", channel="gameqa_late", loop=True)
             names += ("gameqa_late",)
         report = dict(writes=state["writes"], playback=state["playback"], initial=state["initial"],
             expected=state.get("expected", state["initial"]), preferences=_ap_preferences(),

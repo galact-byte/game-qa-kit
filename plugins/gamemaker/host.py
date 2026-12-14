@@ -10,8 +10,9 @@ from .prepare import ARTIFACT_DIGESTS, RUNTIME
 
 class GameMakerSupervisor(ManagedCapture, Supervisor):
     engine = 'gamemaker'
-    actions = ('move', 'wait')
+    actions = ('move', 'confirm', 'cancel', 'wait')
     button = 'right'
+    buttons = ('right', 'ok', 'cancel')
     runtime_sha256 = ARTIFACT_DIGESTS[RUNTIME]
 
     def __init__(self, target, directory, session, channel):
@@ -26,8 +27,11 @@ class GameMakerSupervisor(ManagedCapture, Supervisor):
         state = super().state()
         target = self.target_state
         acknowledged = not self.pause_seq or (target.get('ack_seq') == self.pause_seq and target.get('ack_kind') == 4)
+        held = target.get('held', 0)
+        if type(held) is not int or not 0 <= held <= len(self.buttons):
+            raise ValueError('Invalid GameMaker held button')
         state.update(paused=self.paused and target.get('paused', False) and acknowledged,
-                     held=['right'] if target.get('held') else [],
+                     buttons=list(self.buttons), held=[self.buttons[held-1]] if held else [],
                      target_paused=target.get('paused', False),
                      target_sample_seq=target.get('sample_seq', 0),
                      target_clock_ms=target.get('clock_ms', 0),
@@ -37,7 +41,13 @@ class GameMakerSupervisor(ManagedCapture, Supervisor):
 
     def send(self, ident, kind):
         duration = self.active['request']['payload']['duration_ms'] if kind == 'down' else 0
-        seq = self.channel.send(kind, duration)
+        arguments = {}
+        if kind == 'down':
+            payload = self.active['request']['payload']
+            button = payload.get('direction') if payload['action'] == 'move' else (
+                'ok' if payload['action'] == 'confirm' else 'cancel')
+            arguments['button'] = self.buttons.index(button) + 1
+        seq = self.channel.send(kind, duration, **arguments)
         self.ids[ident] = seq
         return seq
 
@@ -110,11 +120,12 @@ class GameMakerSupervisor(ManagedCapture, Supervisor):
 
 def run(executable, directory, session):
     runtime = executable.parent
-    for name in ('savedata', 'tmp'):
-        (runtime / name).mkdir(exist_ok=True)
+    (runtime / 'tmp').mkdir(exist_ok=True)
+    savedata = runtime.parent / 'savedata'
+    savedata.mkdir(exist_ok=True)
     with DesktopProcess([str(executable)], cwd=runtime,
                         env={'TMP': str(runtime / 'tmp'), 'TEMP': str(runtime / 'tmp'),
-                             'LOCALAPPDATA': str(runtime / 'savedata'), 'APPDATA': str(runtime / 'savedata')}, detached_stdio=True) as target:
+                             'LOCALAPPDATA': str(savedata), 'APPDATA': str(savedata)}, detached_stdio=True) as target:
         (runtime / 'session.bin').write_bytes(encode_binding(session, target.pid))
         channel = Channel(runtime, session, target.pid)
         return GameMakerSupervisor(target, directory, session, channel).run()

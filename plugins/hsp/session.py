@@ -10,12 +10,13 @@ from gameqakit.admission_runtime import validate_ready
 from gameqakit.control import BridgeClient, write_connection
 from gameqakit.desktop import DesktopProcess
 from gameqakit.sessions import write_json
+from gameqakit.native_checkpoint import NativeCheckpointSession
 from gameqakit.win32 import _pid_path
 from plugins.native_input.prepare import manifest
 from . import prepare_authored as recipe
 
 
-class HspSession:
+class _HspSession:
     def __init__(self, plan):
         self.plan = plan
         self.root = Path(plan['destination'])
@@ -119,3 +120,7 @@ class HspSession:
                   'state': 'stopped' if exited and release is not False and all(checks.values()) else 'cleanup_failed'}
         write_json(self.root / 'cleanup.json', result)
         return result
+
+
+class HspSession(NativeCheckpointSession, _HspSession):
+    """固定场景生命周期与自产档停机恢复。"""

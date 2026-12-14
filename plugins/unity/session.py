@@ -14,11 +14,12 @@ from gameqakit.admission_runtime import StartupImagePending, validate_ready
 from gameqakit.control import BridgeClient, _write_ini
 from gameqakit.desktop import DesktopProcess
 from gameqakit.sessions import read_json, write_json
+from gameqakit.native_checkpoint import NativeCheckpointSession
 from gameqakit.win32 import _pid_path
 from . import prepare as recipe
 
 
-class UnitySession:
+class _UnitySession:
     def __init__(self, plan):
         self.plan = plan
         self.root = Path(plan['destination'])
@@ -82,7 +83,9 @@ class UnitySession:
         self.host = DesktopProcess([str(executable), *graphics, '-screen-fullscreen', '0', '-screen-width', '1024',
                                     '-screen-height', '768', '-logFile', str(self.root / 'player.log')],
                                    cwd=str(executable.parent), env={'GAMEQAKIT_BRIDGE_DIR': str(directory),
-                                   'GAMEQAKIT_SESSION_ID': session, 'GAMEQAKIT_INPUT_BACKEND': profile['input_backend']})
+                                   'GAMEQAKIT_SESSION_ID': session, 'GAMEQAKIT_INPUT_BACKEND': profile['input_backend'],
+                                   **({'GAMEQAKIT_PROBE_SAVE_DIR': str(self.root / 'savedata')}
+                                      if self.plan.get('storage_probe') else {})})
         self.host.__enter__()
         connection = {'protocol': 1, 'session_id': session, 'pid': self.host.pid,
                       'exe_path': str(executable),
@@ -268,3 +271,7 @@ class UnitySession:
                   'private_link_removed': link_removed, 'runtime_retained': retained, 'runtime_changed': changed[:20]}
         write_json(self.root / 'cleanup.json', result)
         return result
+
+
+class UnitySession(NativeCheckpointSession, _UnitySession):
+    """固定构建生命周期与自产档停机恢复。"""

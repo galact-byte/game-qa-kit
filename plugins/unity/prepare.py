@@ -56,6 +56,12 @@ IL2CPP_RUNTIME_FINGERPRINTS = {
 }
 EXCLUDED = ('BepInEx', 'winhttp.dll', 'doorstop_config.ini', 'SaveData')
 AUTHORED_MONO_2020 = json.loads(Path(__file__).with_name('authored-mono-2020.json').read_text(encoding='utf-8'))
+AUTHORED_STORAGE_ASSEMBLY = 'bafeb2b4a615363c5e0b1a653bcd0d3d6f56821809ec20ec61e5356d8328c613'
+
+
+def storage_profile(source):
+    assembly = Path(source) / 'GameQaUnityProbe_Data/Managed/Assembly-CSharp.dll'
+    return assembly.is_file() and file_digest(assembly) == AUTHORED_STORAGE_ASSEMBLY
 
 
 def manifest(root):
@@ -73,10 +79,14 @@ def manifest(root):
 
 def build_profile(source):
     if (Path(source) / 'GameQaUnityProbe.exe').is_file():
-        return dict(profile_id='unity-mono-legacy-authored-fixed', backend='unity_mono_legacy',
-                    executable='GameQaUnityProbe.exe', data='GameQaUnityProbe_Data',
+        storage = storage_profile(source)
+        digests = {**AUTHORED_MONO_2020}
+        if storage:
+            digests['GameQaUnityProbe_Data/Managed/Assembly-CSharp.dll'] = AUTHORED_STORAGE_ASSEMBLY
+        return dict(profile_id=('unity-mono-legacy-authored-storage-fixed' if storage else 'unity-mono-legacy-authored-fixed'),
+                    backend='unity_mono_legacy', executable='GameQaUnityProbe.exe', data='GameQaUnityProbe_Data',
                     company='GameQaKitAuthored', product='UnityControlProbe', input_backend='legacy',
-                    digests=AUTHORED_MONO_2020, fixture_plugins=('ProbeHarness.dll', 'AudioProbe.dll'))
+                    digests=digests, fixture_plugins=('ProbeHarness.dll', 'AudioProbe.dll'))
     if (Path(source) / 'NoviceSuccubusLillia.exe').is_file():
         return dict(profile_id='unity-il2cpp-input-system-lillia-fixed', backend='unity_il2cpp_input_system',
                     executable='NoviceSuccubusLillia.exe', data='NoviceSuccubusLillia_Data',

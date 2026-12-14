@@ -9,8 +9,9 @@ from .channel import Channel
 
 class EasyRpgSupervisor(ManagedCapture, Supervisor):
     engine = 'easyrpg'
-    actions = ('move', 'wait')
+    actions = ('move', 'confirm', 'cancel', 'wait')
     button = 'right'
+    buttons = ('right', 'left', 'up', 'down', 'ok', 'cancel')
 
     def __init__(self, target, directory, session, channel, runtime_sha256):
         super().__init__(target, directory, session)
@@ -32,13 +33,22 @@ class EasyRpgSupervisor(ManagedCapture, Supervisor):
                      target_paused=target_paused,
                      audio_disabled_by_launch=any(flag in self.target.argv[1:]
                                                   for flag in ('--no-audio', '--disable-audio')))
-        if self.target_state.get('held'):
-            state['held'] = ['right']
+        state['buttons'] = list(self.buttons)
+        held = self.target_state.get('held', 0)
+        if type(held) is not int or not 0 <= held <= len(self.buttons):
+            raise ValueError('EasyRPG target button mismatch')
+        state['held'] = [self.buttons[held - 1]] if held else []
         return state
 
     def send(self, ident, kind):
         number = {'resume': 1, 'down': 2, 'up': 3, 'pause': 4, 'close': 5}[kind]
-        snapshot = self.channel.exchange(kind=number, lease_ms=1500)
+        arguments = {}
+        if kind == 'down':
+            payload = self.active['request']['payload']
+            button = payload.get('direction') if payload['action'] == 'move' else (
+                'ok' if payload['action'] == 'confirm' else 'cancel')
+            arguments['button'] = self.buttons.index(button) + 1
+        snapshot = self.channel.exchange(kind=number, lease_ms=1500, **arguments)
         self.ids[ident] = snapshot['seq']
         return snapshot['seq']
 
@@ -53,10 +63,12 @@ class EasyRpgSupervisor(ManagedCapture, Supervisor):
         if state['session'] != self.channel.token or state['pid'] not in (0, self.target.pid):
             raise ValueError('EasyRPG target identity mismatch')
         self.target_state = state
-        if state['ready'] and state['frame'] != self.ui_seq:
-            self.ui_seq = state['frame']
+        if (state['ready'] == 1 or self.ui_seq) and state['render_frame'] != self.ui_seq:
+            self.ui_seq = state['render_frame']
             self.changed = time.monotonic()
-        if state['ready'] and not self.observer:
+        if self.observer:
+            self.observer['ready'] = bool(state['ready'])
+        if state['ready'] == 1 and not self.observer:
             windows = [window for window in self.target.windows() if window['client'][0] >= 320 and window['client'][1] >= 240]
             if windows:
                 self.observer = dict(hwnd=windows[0]['hwnd'], ready=True)
@@ -72,7 +84,7 @@ class EasyRpgSupervisor(ManagedCapture, Supervisor):
                 and state['ack_kind'] == 3 and not state['held']):
             active['release'] = True
             active['release_frame'] = state['frame']
-            active['after_ui'] = state['frame']
+            active['after_ui'] = self.ui_seq
 
     def request_pause(self):
         if not self.pause_seq or self.pause_generation != self.pause_id:
@@ -86,6 +98,8 @@ class EasyRpgSupervisor(ManagedCapture, Supervisor):
 
     def progress(self):
         active = self.active
+        if active and not active.get('error') and self.target_state.get('ready') == 0:
+            return
         if active and active['request']['payload']['action'] == 'resume':
             if self.target_state.get('ack_seq') != active.get('resume_seq') or self.target_state.get('paused'):
                 return

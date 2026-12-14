@@ -9,9 +9,12 @@ from . import prepare as recipe
 from .cdp import Browser
 from .host import FlashSupervisor
 from .page import local_page, unpack
+from .storage import import_path, native_import
 
 
 class FlashSession(DurationSession):
+    allowed_root_names = ('data',)
+
     def __init__(self, plan):
         super().__init__(plan, recipe, recipe.RUNTIME)
         self.executable = Path(plan['artifacts']) / recipe.RUNTIME
@@ -25,8 +28,13 @@ class FlashSession(DurationSession):
             raise ValueError('Flash 场景副本摘要不符')
         unpack(self.runtime)
 
+    def start(self, cancelled=lambda: False):
+        import_path(self.root / 'data')
+        return super().start(cancelled)
+
     def _run_host(self):
         deadline = time.monotonic() + 15
+        saved = import_path(self.root / 'data')
         work = self.root / 'browser'
         work.mkdir(exist_ok=False)
         with local_page(self.runtime) as url, Browser(self.executable, work) as browser:
@@ -45,4 +53,7 @@ class FlashSession(DurationSession):
             navigation = startup_call('Page.navigate', {'url': url}, session=tab)
             if navigation.get('errorText'):
                 raise RuntimeError(navigation['errorText'])
-            FlashSupervisor(browser, self.directory, self.session, tab).run(launch_target=False)
+            if saved:
+                native_import(startup_call, tab, saved, deadline)
+            FlashSupervisor(browser, self.directory, self.session, tab,
+                            origin=url, imported=saved is not None).run(launch_target=False)

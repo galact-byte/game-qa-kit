@@ -7,13 +7,14 @@ using namespace gameqa_gm;
 
 int main() {
     Binding binding = {};
-    std::memcpy(binding.magic, "GQBGM02", 8);
+    std::memcpy(binding.magic, "GQBGM03", 8);
     std::memset(binding.token, 'a', 32);
-    binding.pid = 123; binding.version = 2;
+    binding.pid = 123; binding.version = 3;
     auto command = [&](unsigned seq, unsigned kind, unsigned long long lease, unsigned long long hold=0) {
         Command c = {};
-        std::memcpy(c.magic, "GQKGM02", 8); std::memcpy(c.token, binding.token, 32);
+        std::memcpy(c.magic, "GQKGM03", 8); std::memcpy(c.token, binding.token, 32);
         c.pid = binding.pid; c.seq = seq; c.kind = kind; c.lease = lease; c.hold = hold;
+        c.button = kind == 2 ? 1 : 0;
         return c;
     };
     State state(binding);
@@ -55,7 +56,7 @@ int main() {
             case 2: c.magic[0]='x'; break;
             case 3: c.seq=0; break;
             case 4: c.kind=6; break;
-            case 5: c.reserved=1; break;
+            case 5: c.button=4; break;
             case 6: c.lease=2501; break;
             case 7: c.hold=2001; break;
             case 8: c.hold=1000; break;
@@ -75,5 +76,18 @@ int main() {
     down=command(2,2,now+1500,now+1000); wide.tick(&down,now); wide.after(true); assert(wide.held);
     auto close=command(3,5,now+1500); wide.tick(&close,now+1); wide.after(false);
     assert(wide.closing && wide.paused && !wide.held);
+    for (unsigned button=1;button<=3;++button) {
+        State selected(binding);
+        resume=command(1,1,2500); selected.tick(&resume,1000); selected.after(0);
+        down=command(2,2,2500,1200); down.button=button;
+        selected.tick(&down,1000); selected.after(button);
+        assert(selected.held && selected.snapshot().held==button && selected.ack==2);
+        auto switched=down; switched.button=button%3+1;
+        selected.tick(&switched,1050); selected.after(0);
+        assert(selected.paused && selected.reason==1);
+        State wrong(binding); wrong.tick(&resume,1000); wrong.after(0);
+        wrong.tick(&down,1000); wrong.after(button%3+1);
+        assert(wrong.paused && wrong.reason==4);
+    }
     std::cout << "native state assertions passed; invalid mutations=" << mutations << "\n";
 }

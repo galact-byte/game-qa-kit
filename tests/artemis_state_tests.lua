@@ -141,5 +141,44 @@ test('unopened candidate cannot invalidate or renew the active publication', fun
     os.remove('input.0.txt')
     assert(ok and value==raw and s.generation==nil)
 end)
+test('storage directions need normal consumption and release confirmation', function()
+    for _,kind in ipairs{6,7} do
+        local s=resumed(); s:update(command(2,kind,2500,1600),1000)
+        assert(s.desired and s:key()==(kind==6 and 38 or 40) and s.ack_seq==1)
+        s:consumed(false,2,1010); assert(s.ack_seq==1)
+        s:consumed(true,3,1020); assert(s.ack_seq==2 and s.ack_kind==kind and s.held)
+        s:update(command(3,3,2500),1100)
+        s:consumed(true,4,1100); assert(s.ack_seq==2)
+        s:consumed(false,5,1120); assert(s.ack_seq==3 and s.ack_kind==3 and not s.held)
+    end
+end)
+test('storage directions cannot extend deadlines or revive expired leases', function()
+    for _,kind in ipairs{6,7} do
+        local s=resumed(); s:update(command(2,kind,2500,1200),1000)
+        s:update(command(2,kind,2600,1200),1200); assert(not s.desired and s.reason=='action_expired')
+        s:update(command(2,kind,2700,1200),1300); assert(not s.desired)
+        s=resumed(); s:update(command(2,kind,1200,1200),1000)
+        s:update(command(2,kind,1200,1200),1200); assert(s.paused and not s.desired)
+        s:update(command(2,kind,2600,1200),1300); assert(s.paused and not s.desired)
+    end
+end)
+test('storage directions reject paused expired mutated and overlong commands', function()
+    for _,kind in ipairs{6,7} do
+        local s=M.new(session,42); s:update(command(1,kind,2500,1600),1000); assert(s.paused and not s.desired)
+        s=resumed(); s:update(command(2,kind,2500,1200),1700); assert(not s.desired)
+        s=resumed(); s:update(command(2,kind,2500,2001),1000); assert(s.paused and not s.desired)
+        s=resumed(); s:update(command(2,kind,2500,1600),1000)
+        s:update(command(2,kind==6 and 7 or 6,2600,1600),1100); assert(s.paused and not s.desired)
+    end
+    local s=resumed(); s:update(command(2,8,2500,1600),1000); assert(s.paused and not s.desired)
+end)
+test('manual pause clears storage keys and requires a new resume generation', function()
+    for _,kind in ipairs{6,7} do
+        local s=resumed(); s:update(command(2,kind,2500,1600),1000); s:consumed(true,2,1010)
+        s:update(command(3,4,2500),1100); assert(s.paused and not s.desired)
+        s:consumed(false,3,1110); assert(s.ack_seq==3 and s.ack_kind==4 and not s.held)
+        s:update(command(4,kind,2600,1600),1200); assert(s.paused and not s.desired)
+    end
+end)
 local file=assert(io.open('lua-results.txt','w'))
 file:write(table.concat(results,'\n'),'\n'); file:close()

@@ -29,7 +29,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def prepare(source: Path, work: Path, identity: str, *, input_system=False, loader=None):
+def prepare(source: Path, work: Path, identity: str, *, input_system=False, loader=None, storage_probe=False):
     import UnityPy
     managed = list(source.glob('*_Data/Managed'))
     if len(managed) != 1:
@@ -154,6 +154,12 @@ def prepare(source: Path, work: Path, identity: str, *, input_system=False, load
         fixture_source = work / 'InputSystemProbePlayer.cs'
         fixture_source.write_text('#define INPUT_SYSTEM\n' + (ROOT / 'tests/unity/ProbePlayer.cs').read_text(encoding='utf-8'), encoding='utf-8')
         refs += [data / 'Managed/Unity.InputSystem.dll', data / 'Managed/netstandard.dll']
+    if storage_probe:
+        if input_system:
+            raise ValueError('存读档探针仅验证旧 Input')
+        fixture_source = work / 'StorageProbePlayer.cs'
+        fixture_source.write_text('#define STORAGE_PROBE\n' + (ROOT / 'tests/unity/ProbePlayer.cs').read_text(encoding='utf-8'), encoding='utf-8')
+        refs += [data / 'Managed/UnityEngine.JSONSerializeModule.dll']
     build.compile_sources(fixture, [fixture_source], refs)
     plugins = app / 'BepInEx/plugins'
     plugins.mkdir()

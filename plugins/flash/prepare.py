@@ -5,7 +5,7 @@ from pathlib import Path
 from gameqakit.admission import file_digest, no_links
 
 SCRIPT = 'gameqa-flash-fixture.swf'
-SCRIPT_SHA = '801283386c61f1f9955823d534d862a631d72c318571bd0400929673608b0edc'
+SCRIPT_SHA = '6aadd64b5b0e8986287b2613ff7dd7ae7ad3571bc490c44070e744d0c41ab9d2'
 ARCHIVE = Path(__file__).with_name('ruffle-0.7.1-web-selfhosted.zip')
 ARCHIVE_SHA = 'ef12edbee135d581a9cd523837d746da30a07a64dbf1cf472d2e472c656f4b5e'
 RUNTIME = 'msedge.exe'
@@ -28,7 +28,10 @@ def artifact_digests(artifacts):
     if os.name != 'nt' or not artifacts:
         raise ValueError('未找到已登记的 Edge Windows x64 安装')
     root = Path(artifacts)
-    for name, digest in EDGE_FILES.items():
+    # 已安装版本目录中的启动程序使用相邻 DLL；标准 Application 布局仍受同一双摘要限制。
+    library = 'msedge.dll' if (root / 'msedge.dll').exists() else VERSION + '/msedge.dll'
+    files = {RUNTIME: EDGE_FILES[RUNTIME], library: EDGE_FILES[VERSION + '/msedge.dll']}
+    for name, digest in files.items():
         path = root / name
         no_links(path)
         if not path.is_file() or file_digest(path) != digest:
@@ -36,7 +39,7 @@ def artifact_digests(artifacts):
     no_links(ARCHIVE)
     if file_digest(ARCHIVE) != ARCHIVE_SHA:
         raise ValueError('Ruffle Web 自托管包摘要不符')
-    return {**EDGE_FILES, ARCHIVE.name: ARCHIVE_SHA}
+    return {**files, ARCHIVE.name: ARCHIVE_SHA}
 
 
 def inspect(source, artifacts):

@@ -1,4 +1,5 @@
 """Supervise the registered authored Artemis scene without foreground input."""
+from pathlib import Path
 import time
 
 from gameqakit.desktop import DesktopProcess
@@ -10,6 +11,8 @@ from .prepare import ARTIFACT_DIGESTS, RUNTIME
 
 class ArtemisSupervisor(ManagedCapture, Supervisor):
     engine = 'artemis'
+    capture_worker = Path(__file__).parents[1] / 'kirikiri/capture_worker.py'
+    capture_module = 'plugins.kirikiri.capture_worker'
     actions = ('move', 'wait')
     button = 'right'
     runtime_sha256 = ARTIFACT_DIGESTS[RUNTIME]
@@ -21,13 +24,15 @@ class ArtemisSupervisor(ManagedCapture, Supervisor):
         self.ids = {}
         self.pause_seq = 0
         self.pause_generation = ''
+        self.held_button = 'right'
 
     def state(self):
         state = super().state()
         target = self.target_state
         acknowledged = not self.pause_seq or (target.get('ack_seq') == self.pause_seq and target.get('ack_kind') == 4)
         state.update(paused=self.paused and target.get('paused', False) and acknowledged,
-                     held=['right'] if target.get('held') else [],
+                     buttons=['right', 'up', 'down'],
+                     held=[self.held_button] if target.get('held') else [],
                      target_paused=target.get('paused', False),
                      target_sample_seq=target.get('sample_seq', 0),
                      target_callbacks=target.get('callbacks', 0),
@@ -38,7 +43,11 @@ class ArtemisSupervisor(ManagedCapture, Supervisor):
 
     def send(self, ident, kind):
         duration = self.active['request']['payload']['duration_ms'] if kind == 'down' else 0
-        seq = self.channel.send(kind, duration)
+        button = self.active['request']['payload']['direction'] if kind == 'down' else 'right'
+        seq = self.channel.send(kind, duration, button=button)
+        if kind == 'down':
+            self.held_button = button
+            self.active['down_kind'] = self.channel.kind
         self.ids[ident] = seq
         return seq
 
@@ -64,7 +73,7 @@ class ArtemisSupervisor(ManagedCapture, Supervisor):
                 self.observer = dict(hwnd=windows[0]['hwnd'], ready=True)
         active = self.active
         if active and active['keyed']:
-            if state['ack_seq'] == self.ids.get(active['down_id']) and state['ack_kind'] == 2 and state['held']:
+            if state['ack_seq'] == self.ids.get(active['down_id']) and state['ack_kind'] == active['down_kind'] and state['held']:
                 if not active['press']:
                     active['press'] = True
                     active['press_sample'] = state['sample_seq']

@@ -42,3 +42,4 @@ GEMINI.md
 # Authored EasyRPG fixture assets are required for reproducible admission.
 !/plugins/easyrpg/samples/rm2k/CharSet/Probe.png
 !/plugins/easyrpg/samples/rm2k/ChipSet/Probe.png
+!/plugins/easyrpg/samples/rm2k/System/Probe.png

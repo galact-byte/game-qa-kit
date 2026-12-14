@@ -9,6 +9,7 @@ struct Command {
     std::uint64_t session, seq;
     Kind kind;
     std::uint64_t lease_until, expires;
+    std::uint64_t button = 1;
 };
 
 class State {
@@ -28,12 +29,17 @@ public:
             return false;
         }
         switch (command.kind) {
-        case Kind::Resume: paused = false; held = false; break;
+        case Kind::Resume: paused = false; held = false; button = 0; break;
         case Kind::Down:
+            if (command.button < 1 || command.button > 6) {
+                LoseContact();
+                return false;
+            }
             if (paused) return false;
             held = true;
+            button = command.button;
             break;
-        case Kind::Up: held = false; break;
+        case Kind::Up: held = false; button = 0; break;
         case Kind::Pause: LoseContact(); break;
         case Kind::Close: LoseContact(); close = true; break;
         default: LoseContact(); return false;
@@ -53,9 +59,9 @@ public:
         this->frame = frame;
     }
 
-    void LoseContact() { held = false; paused = true; pending_ = 0; }
+    void LoseContact() { held = false; button = 0; paused = true; pending_ = 0; }
     bool paused = true, held = false, close = false;
-    std::uint64_t ack_seq = 0, frame = 0;
+    std::uint64_t ack_seq = 0, frame = 0, button = 0;
     Kind ack_kind = Kind::None;
 private:
     std::uint64_t session_, last_seen_ = 0, pending_ = 0;

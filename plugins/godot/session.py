@@ -11,10 +11,11 @@ from gameqakit.admission_runtime import validate_ready
 from gameqakit.control import BridgeClient, write_connection
 from gameqakit.process_identity import _pid_path
 from gameqakit.sessions import read_json, write_json
+from gameqakit.native_checkpoint import NativeCheckpointSession
 from . import prepare as recipe
 
 
-class GodotSession:
+class _GodotSession:
     def __init__(self, plan):
         self.plan = plan
         self.root = Path(plan["destination"])
@@ -55,7 +56,7 @@ class GodotSession:
         directory = self.root / "bridge"
         for path in (directory, self.root / "appdata", self.root / "localappdata", self.root / "tmp"):
             no_links(path)
-            if any(path.iterdir()):
+            if any(path.iterdir()) and not self._checkpoint_allows_data(path):
                 raise ValueError(f"启动前目录须为空：{path.name}")
         for path in (self.root / "godot.log", self.root / "fixture-state.json", self.root / "fixture-state.json.part",
                      self.root / "fixture-state.json.blank"):
@@ -166,3 +167,7 @@ class GodotSession:
             result["release_error"] = release_error
         write_json(self.root / "cleanup.json", result)
         return result
+
+
+class GodotSession(NativeCheckpointSession, _GodotSession):
+    """固定场景生命周期与自产档停机恢复。"""

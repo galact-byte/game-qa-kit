@@ -19,6 +19,25 @@ from tests.native_input_safety import owned, connect
 from tests.native_input_smoke import read, until
 
 
+def process_exited(pid):
+    """只读检查进程内核退出信号；权限错误不视作退出。"""
+    import ctypes
+    from gameqakit.win32 import kernel32, PROCESS_QUERY_LIMITED_INFORMATION
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | 0x100000, False, pid)
+    if not handle:
+        error = ctypes.get_last_error()
+        if error == 87:
+            return True
+        raise ctypes.WinError(error)
+    try:
+        result = kernel32.WaitForSingleObject(handle, 0)
+        if result not in (0, 258):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return result == 0
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 class Mcp:
     def __init__(self, directory, exe, *, command=None):
         self.directory = directory
@@ -56,7 +75,7 @@ class Mcp:
                 item['bytes'], item['sha256'] = len(image), hashlib.sha256(image).hexdigest()
         self.records[-1]['response'] = response
         self.records[-1]['received_at'] = time.time()
-        self.records[-1]['bridge_status'] = read(self.directory / 'bridge/status.json')
+        self.records[-1]['bridge_status'] = read(Path(arguments.get('directory', self.directory / 'bridge')) / 'status.json')
         if expect_error:
             assert 'error' in response, response
             return response['error']

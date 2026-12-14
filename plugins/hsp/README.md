@@ -40,4 +40,27 @@ python tests/hsp_smoke.py --runtime <HSP安装目录>/hsp3.exe --compiler <HSP�
 
 增加 `--wait-loop` 验证 `wait` 路径，默认使用 `await`；增加 `--desktop-mismatch` 验证桌面绑定不符时拒绝输入。空白工程检查 getkey/stick 位移、菜单、画布点击、原生按钮、按压暂停不误点击、旧会话暂停、运行中暂停、租约过期与前台采样。
 
+### 固定自写探针的受管停机 checkpoint
+
+仅 HSP 3.7 x86 的精确登记存读档 AX 新增受管入口。通过 `game_inspect` 的 `checkpoint` 指定已正常停止的旧受管目录；来源、4 字节存档格式／摘要、桥与 worker 身份及退出核验后，只复制 `runtime/progress.bin` 到全新准备目录并建立启动基线。确认键保存、取消键读取；新会话须正常读取，不自动回放旧动作。不接收裸档、任意 AX 或准备后塞档。
+
+`tests.test_native_checkpoint_managed.HspNativeCheckpointManagedTests` 在源码与新 Windows 本地候选实际冻结 MCP 各通过 3 项、无跳过，两链 24 张动作图已查看。覆盖保存停机、新会话读回后继续、缺档／坏档／额外档／错身份拒绝及恢复、准备后改档拒启和控制端退出回收。三引擎共用公共回归 89 项只计一次；身份、输入、完整性与期限守卫不变。商业、其他平台／构建、长期及真人并发未验。后续 `tests.test_suite_native_checkpoint.HspCheckpointSuiteTests` 已在源码与同一候选实际冻结 MCP 各通过 4 项，无跳过：三路线两轮、跨批审图、取消、失败后新副本及来源档变化拒绝均已核对，两链 62 张动作图和 38 对审阅记录已检查。公共套件／checkpoint 回归 45 项只计一次。深目录曾取图失败，缩短测试目录后通过，不代表产品长路径支持已修复；仅新增测试，未改产品或重建候选，证据见 `<三引擎checkpoint套件验证目录>/HANDOFF.md`。证据见 `<三引擎受管存读档验证目录>/HANDOFF.md`，本地候选尚未发布。
+
+### 自写探针的原生存读档（此前独立桥验证）
+
+可选的 `tests.hsp_smoke.storage_probe_source()` 基于默认空白脚本生成独立探针，经正常确认／取消键调用 HSP 原生 `bsave`／`bload`。已验证保存位置 52、移位后读回、重复保存 60；退出后新桥会话仍可读回位置 52 并继续移动。缺档、空档、截断／加长及越界整数均拒绝读回，原测试字节不变，随后正常保存与移动仍可用。3 项专项与 34 项受影响回归通过、无跳过，21 张动作图已查看。
+
+复验仅用已有编译器及登记组件，输出进入独立临时目录；不要传原游戏或用户存档目录：
+
+```powershell
+$env:GAMEQAKIT_TEST_HSP = "<已登记HSP组件目录>"
+$env:GAMEQAKIT_TEST_HSP_COMPILER = "<HSP安装目录>/hspcmp.exe"
+$env:GAMEQAKIT_TEST_HSP_COMMON = "<HSP安装目录>/common"
+python -m unittest tests.test_hsp_storage
+```
+
+此批只增加可选测试探针及用例，不修改默认登记 AX、产品桥或准入守卫；独立探针不进入通用受管入口，也不提供用户存档／检查点导入。证据见 `<HSP原生存读档验证目录>/HANDOFF.md`，尚未发布。不扩大商业、其他构建／平台、长期或真人并发结论。
+
+实际 MCP 链另由 `tests.test_native_storage_mcp.HspStorageMcpTests` 补验：源码 `gameqakit.mcp_server` 与既有 Windows 候选 `GameQA-MCP.exe` 各通过 3 项，无跳过，覆盖保存／覆写／读回、新桥会话读取及缺档／坏档拒绝后继续移动。两链 58 张动作图已查看，暂停、解绑及游戏／MCP 退出另核对。测试读取探针状态时遇到半写 JSON，现仅在原 3 秒测试等待内重新读取；不改变产品期限。公共 34 项回归仅计一次，详见 `<原生存读档MCP验证目录>/HANDOFF.md`。此为显式绑定的可选独立桥探针，不改变默认登记 AX、产品桥或准入范围，尚未发布。
+
 商业副本已验证 LOAD 打开读取界面、分页 01–10→11–20、两次关闭返回标题及暂停释放；没有读取原存档，不宣称战斗、剧情、保存／读入进度、全流程或长期稳定。商业界面的“关闭”按钮未被证明是原生控件；原生按钮证据仅来自空白工程。
