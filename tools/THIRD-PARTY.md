@@ -9,6 +9,7 @@
 | PyQt6 | https://www.riverbankcomputing.com/software/pyqt/ | GPLv3／商业双许可；本公开便携构建使用开源发行包，适用 GPLv3，不声称拥有商业许可 |
 | Qt 6 | https://www.qt.io/ | LGPLv3／GPLv3 及模块第三方许可，详见 PyQt6-Qt6 元数据与上游许可；保留动态共享库，允许依许可替换兼容库 |
 | rubymarshal | https://pypi.org/project/rubymarshal/ | 以捆绑 dist-info 中的上游许可与元数据为准 |
+| psutil 7.2.2（仅 Windows 包） | https://psutil.readthedocs.io/ | BSD-3-Clause；检查点来源进程核验使用，完整许可与元数据保留在捆绑的 dist-info 中 |
 | PyInstaller 引导程序 | https://pyinstaller.org/ | GPL 及引导程序分发例外；许可与例外文本随其 dist-info 保留 |
 | Noto Sans CJK（仅 Linux 包） | https://github.com/notofonts/noto-cjk | SIL Open Font License 1.1；随包保留构建系统 `fonts-noto-cjk` 的完整 copyright／许可，位于 `_internal/licenses/NotoCJK/`。字体以应用字体加载，无需用户另行安装。 |
 | Ruffle Web 自托管包 0.7.1（仅 Windows 包） | https://github.com/ruffle-rs/ruffle/releases/tag/v0.7.1 | MIT 或 Apache-2.0。上游原始 ZIP 随 `_internal/plugins/flash/` 分发，内含发布元数据及 `LICENSE_MIT`、`LICENSE_APACHE`。SHA-256 为 `ef12edbee135d581a9cd523837d746da30a07a64dbf1cf472d2e472c656f4b5e`。 |
@@ -21,7 +22,7 @@
 - PyQt6-sip 13.10.2 源码发行包：https://pypi.org/project/PyQt6-sip/13.10.2/#files
 - Qt 6.10.0 完整源码及构建说明：https://download.qt.io/archive/qt/6.10/6.10.0/single/
 - CPython 3.12.7：https://www.python.org/downloads/release/python-3127/
-- Pillow 11.1.0、rubymarshal 1.2.10、PyInstaller 6.16.0 的源码发行包可在对应 PyPI 版本页面的 Source Distribution 中取得。
+- Pillow 11.1.0、rubymarshal 1.2.10、psutil 7.2.2、PyInstaller 6.16.0 的源码发行包可在对应 PyPI 版本页面的 Source Distribution 中取得。
 
 PyQt6-sip 的许可和元数据亦随其 dist-info 保留。
 

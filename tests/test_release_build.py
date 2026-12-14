@@ -52,6 +52,36 @@ class ReleaseBuildTests(unittest.TestCase):
                 exec(compile(spec_path.read_text('utf-8'), str(spec_path), 'exec'), namespace)
             self.assertIn(resource, analysis.call_args.kwargs['datas'])
 
+    def test_windows_build_dependencies_cover_checkpoint_runtime_imports(self):
+        import ast
+        import importlib.metadata
+        import re
+        import sys
+
+        requirements = (BUILD.ROOT / 'tools/requirements-windows.txt').read_text('utf-8')
+        declared = {re.split(r'[<=>\[;]', line.strip())[0].lower()
+                    for line in requirements.splitlines() if line.strip() and not line.startswith('#')}
+        source = (BUILD.ROOT / 'gameqakit/authored_checkpoint.py').read_text('utf-8')
+        imports = {alias.name.split('.')[0] for node in ast.walk(ast.parse(source))
+                   if isinstance(node, ast.Import) for alias in node.names}
+        owners = importlib.metadata.packages_distributions()
+        missing = {name for name in imports - sys.stdlib_module_names
+                   if not any(owner.lower() in declared for owner in owners.get(name, []))}
+        self.assertEqual(missing, set(), f'检查点运行依赖未进入 Windows 构建清单：{missing}')
+
+    def test_windows_bundle_retains_checkpoint_dependency_license(self):
+        spec_path = BUILD.ROOT / 'tools/GameQA.spec'
+        analysis = mock.Mock()
+        namespace = {'SPECPATH': str(BUILD.ROOT / 'tools'), 'Analysis': analysis,
+                     'PYZ': mock.Mock(), 'EXE': mock.Mock(), 'COLLECT': mock.Mock()}
+        with mock.patch('PyInstaller.utils.hooks.collect_submodules', return_value=[]), \
+                mock.patch('PyInstaller.utils.hooks.collect_data_files', return_value=[]):
+            exec(compile(spec_path.read_text('utf-8'), str(spec_path), 'exec'), namespace)
+        licenses = [Path(source) / 'LICENSE' for source, _ in analysis.call_args.kwargs['datas']
+                    if Path(source).name.startswith('psutil-') and Path(source).suffix == '.dist-info']
+        self.assertTrue(licenses, 'Windows 包须保留检查点依赖的上游许可')
+        self.assertTrue(all(path.is_file() and 'BSD' in path.read_text('utf-8') for path in licenses))
+
     def test_windows_build_requirements_pin_unitypy_for_bundle_and_regressions(self):
         requirements = (BUILD.ROOT / 'tools/requirements-windows.txt').read_text(encoding='utf-8')
         self.assertIn('UnityPy==1.22.5', requirements)

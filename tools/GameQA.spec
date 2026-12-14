@@ -15,7 +15,8 @@ analysis = Analysis(
            (str(ROOT / 'tools/licenses'), 'licenses/open-source')]
           + collect_data_files('UnityPy')
           + copy_metadata('Pillow') + copy_metadata('PyQt6') + copy_metadata('PyQt6-Qt6')
-          + copy_metadata('PyQt6-sip') + copy_metadata('rubymarshal') + copy_metadata('pyinstaller'),
+          + copy_metadata('PyQt6-sip') + copy_metadata('rubymarshal') + copy_metadata('pyinstaller')
+          + copy_metadata('psutil'),
     hiddenimports=collect_submodules('gameqakit') + collect_submodules('plugins'),
     excludes=['torch', 'torchvision', 'ultralytics', 'easyocr', 'paddleocr', 'paddle',
               'cv2', 'onnxruntime', 'numpy', 'matplotlib', 'scipy', 'tensorflow',
