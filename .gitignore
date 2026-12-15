@@ -43,3 +43,10 @@ GEMINI.md
 !/plugins/easyrpg/samples/rm2k/CharSet/Probe.png
 !/plugins/easyrpg/samples/rm2k/ChipSet/Probe.png
 !/plugins/easyrpg/samples/rm2k/System/Probe.png
+
+# Trellis 本地代理配置与运行状态
+/.agents/
+/.pi/
+/.trellis/.developer
+/.trellis/.runtime/
+/.trellis/.backup-*/
