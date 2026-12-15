@@ -2,6 +2,10 @@ plugins/renpy/samples/gameqa-renpy-fixture.rpy text eol=lf
 plugins/renpy/samples/00gameqa-fixture-statements.rpy text eol=lf
 plugins/tyrano/samples/gameqa-tyrano-fixture.ks text eol=lf
 plugins/emuera/samples/gameqa-emuera-fixture.erb text eol=lf
+tests/emuera_fixture/menu-legacy.erb text eol=lf
+tests/emuera_fixture/storage-save01.sav binary
+tests/renpy_fixture/slot-1.save binary
+tests/tyrano_fixture/quicksave.sav binary
 plugins/kirikiri/samples/gameqa-kirikiri-fixture.tjs text eol=crlf
 plugins/hsp/samples/gameqa-hsp-fixture.ax binary
 plugins/flash/samples/gameqa-flash-fixture.swf binary

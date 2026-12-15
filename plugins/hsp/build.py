@@ -24,7 +24,7 @@ def build(output, *, sdk=None, test=False, vcvars=None):
         args += ['/LD', '/I' + str(sdk)]
     args += [str(source), '/Fe:' + str(output)]
     if not test:
-        args += ['user32.lib', 'gdi32.lib', 'gdiplus.lib']
+        args += ['user32.lib', 'gdi32.lib', 'gdiplus.lib', 'shlwapi.lib']
     with tempfile.TemporaryDirectory(prefix='hsp-build-', dir=output.parent) as temporary:
         script = Path(temporary) / 'compile.cmd'
         script.write_text('@echo off\ncall "' + str(vcvars) + '" >nul\n'

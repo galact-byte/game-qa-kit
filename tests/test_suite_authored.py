@@ -43,7 +43,7 @@ class AuthoredSuiteChecks:
     def rpc(self, client, tool_name, **arguments):
         client.send('tools/call', {'name': tool_name, 'arguments': arguments})
         # Match the production MCP client's planning budget; action calls remain bounded at 10 seconds.
-        timeout = 300 if tool_name in {'suite_inspect', 'suite_start'} else 10
+        timeout = 300 if tool_name in {'game_inspect', 'suite_inspect', 'suite_start'} else 10
         response = client.responses.get(timeout=timeout)
         client.records[-1].update(response=response, received_at=time.time())
         self.assertEqual(response['id'], client.number)
@@ -179,7 +179,16 @@ class AuthoredSuiteChecks:
                 session = row['lifecycle']['session']
                 self.assertTrue(session['target_exited'] and session['release_confirmed'])
                 self.assertTrue(session['source_unchanged'] and session[self.runtime_integrity_field])
-                self.assertFalse(_pid_path(session['pid']))
+                proof_path = Path(session['bridge_directory']).parent / 'checkpoint-origin.json'
+                if proof_path.is_file():
+                    from gameqakit.authored_checkpoint import _require_stopped
+                    proof = read_json(proof_path)
+                    self.assertEqual(proof['session_id'], session['session_id'])
+                    identities = [identity for identity in proof['processes'] if identity['pid'] == session['pid']]
+                    self.assertEqual(len(identities), 1)
+                    _require_stopped(identities)
+                else:
+                    self.assertFalse(_pid_path(session['pid']))
         self.assertEqual({p.name: admission.file_digest(p) for p in self.source.iterdir()}, self.original)
 
     def test_three_routes_repeat_two_batches_with_distinct_sessions_and_new_reviews(self):
@@ -192,12 +201,13 @@ class AuthoredSuiteChecks:
                 output = self.start_suite(client, suite, 'batch-' + str(batch), previous)
                 state, reviews = self.drive(client, baseline=bool(previous))
                 self.assertEqual(state['state'], 'completed', state)
-                self.assertEqual(reviews, 8)
+                self.assertEqual(reviews, sum(len(route) for route in self.routes))
                 self.assertEqual([row['outcome'] for row in state['cases']], ['passed'] * 3)
                 self.assert_cleanup(state)
                 current_paths = {step['current']['path'] for row in state['cases'] for step in row['steps']}
                 current_sessions = {row['lifecycle']['session']['session_id'] for row in state['cases']}
-                self.assertEqual((len(current_paths), len(current_sessions)), (8, 3))
+                self.assertEqual((len(current_paths), len(current_sessions)),
+                                 (sum(len(route) for route in self.routes), 3))
                 self.assertFalse(paths & current_paths)
                 self.assertFalse(sessions & current_sessions)
                 paths.update(current_paths)
@@ -206,7 +216,8 @@ class AuthoredSuiteChecks:
                 self.assertEqual([row['outcome'] for row in offline['cases']], ['passed'] * 3)
                 self.assertFalse(offline['can_control'])
                 previous = output
-        self.assertEqual((len(paths), len(sessions)), (16, 6))
+        self.assertEqual((len(paths), len(sessions)),
+                         (2 * sum(len(route) for route in self.routes), 6))
 
     def test_cancel_at_review_reaps_first_case_without_running_next_step_or_case(self):
         with self.connection('references-client') as client:

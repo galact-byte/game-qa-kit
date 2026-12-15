@@ -262,9 +262,31 @@ def patch_input_settings(data, company, product):
     (data / 'app.info').write_text(company + '\n' + product + '\n', encoding='utf-8')
 
 
+def validate_runtime_paths(plan, profile):
+    if os.name != 'nt' or profile['backend'] == 'unity_il2cpp_input_system':
+        return
+    excluded = set(EXCLUDED)
+    if profile['input_backend'] == 'rewired':
+        excluded.remove('SaveData')
+    names = [name for name in plan['source_digests'] if name.split('/')[0] not in excluded]
+    bridges = ('GameQaBridge.dll', 'GameQaInputSystem.dll', 'GameQaRewired.dll')
+    names.extend('BepInEx/plugins/GameQaKit/' + name if name in bridges else name
+                 for name in plan['artifact_digests'])
+    names.extend('BepInEx/plugins/GameQaKit/' + name for name in profile.get('fixture_plugins', ()))
+    runtime = Path(plan['destination']).resolve() / 'runtime'
+    # The bundled Mono loader still uses legacy Win32 file paths, independently of Python's long-path support.
+    for name in names:
+        path = runtime / name
+        units = len(str(path).encode('utf-16-le')) // 2
+        if units >= 260:
+            raise ValueError(f'unity_runtime_path_too_long：Unity Mono 文件路径为 {units} 个 UTF-16 单元，上限 259；'
+                             f'请选择较短的工作目录后重新创建会话。受影响文件：{path}')
+
+
 def prepare(plan):
     source, root, artifacts = (Path(plan[key]) for key in ('source', 'destination', 'artifacts'))
     profile = build_profile(source)
+    validate_runtime_paths(plan, profile)
     before = manifest(source)
     original = local_low() / profile['company'] / profile['product']
     no_links(original)

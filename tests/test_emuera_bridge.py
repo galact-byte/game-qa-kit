@@ -53,8 +53,8 @@ class EmueraBridgeTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         evidence = os.environ.get('GAMEQAKIT_TEST_EVIDENCE')
         if evidence:
-            self.addCleanup(lambda: shutil.copytree(self.root, Path(evidence) / self.id().split('.')[-1],
-                dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.exe', 'appdata', 'localappdata', 'tmp')))
+            self.addCleanup(lambda: shutil.copytree(self.root, Path(evidence) / self.id(),
+                ignore=shutil.ignore_patterns('*.exe', 'appdata', 'localappdata', 'tmp')))
         self.runtime = self.root / 'runtime'
         for name in ('csv', 'erb', 'sav', 'appdata', 'localappdata', 'tmp'):
             (self.runtime / name).mkdir(parents=True)

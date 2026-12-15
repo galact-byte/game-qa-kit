@@ -65,6 +65,59 @@ class EngineTests(unittest.TestCase):
                 self.assertFalse(result['control_verified'])
                 path.unlink()
 
+    @staticmethod
+    def g2_pack():
+        # 手工构造单条 32 字节索引记录及 CP932 文件名，不依赖生产识别器。
+        entry = bytearray(32)
+        struct.pack_into('<I', entry, 16, 8)
+        struct.pack_into('<I', entry, 24, 8)
+        index = bytes(entry) + b'\x05\x00a.g2s'
+        segment = b'GCE0' + struct.pack('<I', len(index)) + index
+        header = struct.pack('<4s9I', b'GCE3', 0x11, 40 + len(segment), 0, 0, 0,
+                             1, 0, len(index), 0)
+        return struct.pack('<4sIq', b'GCEX', 0, 24) + bytes(8) + header + segment
+
+    def test_g2_archives_identify_candidate_without_control_or_writes(self):
+        for name in ('data.pak', 'script.pak'):
+            self.touch(name, self.g2_pack())
+        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
+        result = self.engines.inspect_game(self.root)
+        self.assertEqual(result['engine'], 'g2_candidate')
+        self.assertIsNone(result['adapter'])
+        self.assertFalse(result['control_verified'])
+        self.assertEqual(result['evidence'], ['data.pak:GCEX/GCE3', 'script.pak:GCEX/GCE3'])
+        from gameqakit.admission import inspect
+        admission = inspect(self.root)
+        self.assertEqual(admission['launch_readiness'], 'not_migrated')
+        self.assertIsNone(admission['adapter'])
+        self.assertEqual([block['code'] for block in admission['blockers']], ['recipe_unavailable'])
+        self.assertEqual(before, {path.name: path.read_bytes() for path in self.root.iterdir()})
+
+    def test_g2_rejects_missing_archive_and_malformed_index(self):
+        good = self.g2_pack()
+        mutations = [('empty', b''), ('magic_only', b'GCEX'), ('truncated', good[:-1])]
+        for label, offset, fmt, value in [
+                ('reserved', 4, '<I', 1), ('negative_offset', 8, '<q', -1),
+                ('past_end', 8, '<q', len(good)), ('overlapping_index', 8, '<q', 8),
+                ('wrong_index_magic', 24, '<4s', b'GCE0'), ('unsupported_mode', 28, '<I', 99),
+                ('short_index', 32, '<I', 40), ('oversized_index', 32, '<I', 0xffffffff),
+                ('zero_count', 48, '<I', 0), ('impossible_count', 48, '<I', 100),
+                ('short_decoded_index', 56, '<I', 31), ('unknown_segment', 64, '<4s', b'GCE9')]:
+            body = bytearray(good)
+            struct.pack_into(fmt, body, offset, value)
+            mutations.append((label, bytes(body)))
+        self.touch('data.pak', good)
+        self.assertEqual(self.engines.inspect_game(self.root)['engine'], 'unknown')
+        self.touch('script.pak', good)
+        for label, body in mutations:
+            with self.subTest(case=label):
+                self.touch('script.pak', body)
+                self.assertEqual(self.engines.inspect_game(self.root)['engine'], 'unknown')
+                self.touch('script.pak', good)
+                self.touch('data.pak', body)
+                self.assertEqual(self.engines.inspect_game(self.root)['engine'], 'unknown')
+                self.touch('data.pak', good)
+
     def test_srpg_remains_an_unverified_candidate(self):
         self.touch('Runtime.rts')
         result = self.engines.inspect_game(self.root)

@@ -112,6 +112,30 @@ class HspStorageTests(unittest.TestCase):
             checks['save_sha256'] = hashlib.sha256(self.save.read_bytes()).hexdigest()
         (self.root / 'storage-checks.json').write_text(json.dumps(checks, indent=2), encoding='utf-8')
 
+    def check_long_path(self, minimum, label):
+        base = self.root / label
+        while len(str(base)) < minimum:
+            base /= 'b' * min(40, max(1, minimum - 1 - len(str(base))))
+        base.mkdir(parents=True)
+        self.root = base
+        self.start()
+        command = 'deep-' + 'x' * 59
+        receipt = self.action(command, direction='right', frames=6)
+        self.assertGreater(len(receipt['screenshot']), 259)
+        self.assertTrue((self.directory / 'results' / (command + '.json')).is_file())
+        self.check_x(receipt, 52)
+        self.check_x(self.action('deep-save', 'confirm'), 52)
+        self.action('deep-move-again', direction='right', frames=6)
+        self.check_x(self.action('deep-load', 'cancel'), 52)
+        self.assertEqual(self.save.read_bytes(), b'\x34\x00\x00\x00')
+        self.finish(kind='long-screenshot-path', saved_positions=[52])
+
+    def test_screenshot_beyond_legacy_path_limit_preserves_input_and_save(self):
+        self.check_long_path(220, 'a' * 40)
+
+    def test_entire_bridge_directory_beyond_legacy_limit_accepts_unicode_and_maximum_id(self):
+        self.check_long_path(270, '桥接😀')
+
     def test_normal_input_restores_position_and_overwrites_save(self):
         self.start()
         self.action('position-52', direction='right', frames=6)

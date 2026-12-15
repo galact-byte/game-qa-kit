@@ -50,6 +50,28 @@ def _tyrano_asar_markers(archive):
     return [f'resources/app.asar:{marker}' for marker in _TYRANO_SCRIPTS]
 
 
+def _g2_archive(archive):
+    """只核对 GCEX／GCE3 索引边界；不解压资源或执行游戏。"""
+    with archive.open('rb') as stream:
+        size = archive.stat().st_size
+        prefix = stream.read(16)
+        if len(prefix) != 16 or prefix[:8] != b'GCEX\0\0\0\0':
+            return False
+        index_offset = struct.unpack_from('<q', prefix, 8)[0]
+        if not 16 <= index_offset <= size - 48:
+            return False
+        stream.seek(index_offset)
+        header = stream.read(40)
+        if len(header) != 40 or header[:4] != b'GCE3':
+            return False
+        mode, index_size = struct.unpack_from('<II', header, 4)
+        count = struct.unpack_from('<I', header, 24)[0]
+        decoded_size = struct.unpack_from('<I', header, 32)[0]
+        return (mode == 0x11 and 48 <= index_size <= size - index_offset
+                and 0 < count <= decoded_size // 34
+                and stream.read(4) in (b'GCE0', b'GCE1'))
+
+
 def _godot_embedded_pack(image):
     """仅检查 PE 的 pck 节及完整包头，不扫描 EXE 字符串或加载代码。"""
     with image.open('rb') as stream:
@@ -141,6 +163,9 @@ def inspect_game(path):
             if all(signatures):
                 return found('bakin_candidate', [prefix + 'bakinplayer.exe:MZ', prefix + 'bakinengine.dll:MZ',
                                                  prefix + 'data.rbpack:BKNPAK'])
+    g2_archives = [root / name for name in ('data.pak', 'script.pak')]
+    if all(path.is_file() and _g2_archive(path) for path in g2_archives):
+        return found('g2_candidate', [path.name + ':GCEX/GCE3' for path in g2_archives])
     bytecode = root / 'start.ax'
     if bytecode.is_file():
         with bytecode.open('rb') as stream:

@@ -44,6 +44,9 @@ class HspManagedTests(unittest.TestCase):
             self.addCleanup(shutil.copytree, self.root, Path(evidence) / self._testMethodName,
                             dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.exe', '*.dll', 'tmp'))
 
+    def observed(self):
+        return until(lambda: read_json(self.destination / 'runtime/observed.json'), seconds=3)
+
     def connect(self):
         portable = os.environ.get('GAMEQAKIT_TEST_PORTABLE_MCP')
         return mcp(self.root, self.executable, command=[portable] if portable else None)
@@ -111,12 +114,12 @@ class HspManagedTests(unittest.TestCase):
             with Image.open(moved['screenshot']) as after:
                 self.assertEqual(after.convert('RGB').getpixel((41, 241)), (235, 235, 235))
                 self.assertEqual(after.convert('RGB').getpixel((53, 241)), (0, 100, 200))
-            self.assertEqual(read_json(self.destination / 'runtime/observed.json')['x'], 52)
+            self.assertEqual(self.observed()['x'], 52)
             for action, key in (('confirm', 1), ('cancel', 0)):
                 result = self.rpc(client, 'control_action', directory=str(self.bridge), action=action,
                                   command_id=action, confirm=True)
                 self.assertTrue(result['consumed'])
-                self.assertEqual(read_json(self.destination / 'runtime/observed.json')['menu'], key)
+                self.assertEqual(self.observed()['menu'], key)
             self.rpc(client, 'game_stop', directory=str(self.destination), request_id='stop', confirm=True)
             stopped = self.wait_state(client, 'stopped')
             self.assertTrue(stopped['release_confirmed'] and stopped['target_exited'])

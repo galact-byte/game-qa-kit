@@ -4,7 +4,7 @@ import shutil
 import time
 
 from gameqakit.admission import file_digest, validate_destination
-from gameqakit.duration_session import DurationSession
+from gameqakit.authored_checkpoint import AuthoredCheckpointSession
 from . import prepare as recipe
 from .cdp import Browser
 from .host import FlashSupervisor
@@ -12,8 +12,7 @@ from .page import local_page, unpack
 from .storage import import_path, native_import
 
 
-class FlashSession(DurationSession):
-    allowed_root_names = ('data',)
+class FlashSession(AuthoredCheckpointSession):
 
     def __init__(self, plan):
         super().__init__(plan, recipe, recipe.RUNTIME)

@@ -1,4 +1,5 @@
 """Admission for one repository-authored HSP 3.7 probe."""
+import os
 from pathlib import Path
 
 from gameqakit.admission import file_digest, no_links
@@ -9,6 +10,13 @@ RUNTIME = 'hsp3.exe'
 RUNTIME_SHA256 = '5eeb5ed1bb3f8d7aeac90d35e2f4c1d15f02586a8e8a79484072838b95b7fec8'
 BRIDGE = 'GameQaHsp.dll'
 STORAGE_SCRIPT_SHA256 = '45380d4f7475135ec541aa2f82e235ac9c51d1dc1bad04e1cfa9023efe0cb572'
+
+
+def validate_runtime_paths(plan):
+    # CreateProcessW rejects a 259-unit working directory before the target runs.
+    runtime = Path(plan['destination']).absolute() / 'runtime'
+    if os.name == 'nt' and len(str(runtime).encode('utf-16-le')) // 2 >= 259:
+        raise ValueError('hsp_runtime_path_too_long：运行工作目录过长，请选择较短的目标目录。')
 
 
 def storage_profile(source):

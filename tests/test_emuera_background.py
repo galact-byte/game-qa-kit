@@ -14,10 +14,15 @@ from tests import test_emuera_bridge
 @unittest.skipUnless(os.name == 'nt', 'Requires Windows process creation flags')
 class EmueraBackgroundTests(unittest.TestCase):
     def test_compiler_is_detached_and_diagnostics_remain_captured(self):
+        def compile_fixture(args, **kwargs):
+            output = next(arg[5:] for arg in args if arg.startswith('/out:'))
+            Path(output).write_bytes(b'MZ compiler fixture')
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(launcher_build.subprocess, 'run', return_value=SimpleNamespace(
-                    returncode=0, stdout=b'', stderr=b'')) as run:
-                launcher_build.build(Path(directory) / 'GameQaEmuera.exe')
+            with patch.object(launcher_build.subprocess, 'run', side_effect=compile_fixture) as run:
+                output = launcher_build.build(Path(directory) / 'GameQaEmuera.exe')
+            self.assertEqual(output.read_bytes(), b'MZ compiler fixture')
             self.assertTrue(run.call_args.kwargs.get('creationflags', 0) & subprocess.DETACHED_PROCESS,
                             'Compiler must not allocate a console host')
             self.assertTrue(run.call_args.kwargs['capture_output'])

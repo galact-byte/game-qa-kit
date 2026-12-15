@@ -109,7 +109,8 @@ def run(runtime: Path, directory: Path, session: str, data_root: Path, *, fixtur
                 continue
             break
     write_json(directory / 'termination.json', dict(identity, reason=reason,
-        elapsed_ms=int((time.monotonic() - started) * 1000), target_alive=target.alive()))
+        elapsed_ms=int((time.monotonic() - started) * 1000), target_alive=target.alive(),
+        capture_worker_pids=[]))
     return 0 if reason in ('target_exited', 'stop_requested') else 4
 
 

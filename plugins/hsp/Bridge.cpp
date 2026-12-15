@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <objidl.h>
+#include <shlwapi.h>
 #include <gdiplus.h>
 #include <algorithm>
 #include <memory>
@@ -55,7 +56,17 @@ double now() {
     FILETIME f;GetSystemTimeAsFileTime(&f);ULARGE_INTEGER t;t.LowPart=f.dwLowDateTime;t.HighPart=f.dwHighDateTime;
     return static_cast<double>(t.QuadPart)/10000000.0-11644473600.0;
 }
-std::wstring path(const std::string& name) { return directory+L"/"+wide(name); }
+std::wstring path(const std::string& name) {
+    const auto relative=directory+L"/"+wide(name);
+    DWORD size=GetFullPathNameW(relative.c_str(),0,nullptr,nullptr);
+    if(!size || size>32768) throw std::runtime_error("invalid_path");
+    std::wstring absolute(size,L'\0');
+    DWORD length=GetFullPathNameW(relative.c_str(),size,&absolute[0],nullptr);
+    if(!length || length>=size) throw std::runtime_error("invalid_path");
+    absolute.resize(length);
+    if(!absolute.compare(0,4,L"\\\\?\\")) return absolute;
+    return absolute.compare(0,2,L"\\\\")?L"\\\\?\\"+absolute:L"\\\\?\\UNC\\"+absolute.substr(2);
+}
 gameqa::Fields read(const std::string& name) {
     HANDLE file=CreateFileW(path(name+".ini").c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
     if(file==INVALID_HANDLE_VALUE) {
@@ -252,7 +263,14 @@ void capture(const std::string& name) {
             image.UnlockBits(&pixels);
             if(sampled && static_cast<double>(std::max(black,white))/sampled<=.999) {
                 const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
-                saved=image.Save(temporary.c_str(),&png,nullptr);
+                // GDI+ filename saving uses legacy path handling; encode PNG through an owned file stream.
+                IStream* stream=nullptr;
+                if(SUCCEEDED(SHCreateStreamOnFileEx(temporary.c_str(),STGM_WRITE|STGM_CREATE|STGM_SHARE_EXCLUSIVE,
+                                                   FILE_ATTRIBUTE_NORMAL,TRUE,nullptr,&stream))) {
+                    saved=image.Save(stream,&png,nullptr);
+                    if(FAILED(stream->Commit(STGC_DEFAULT))) saved=Gdiplus::GenericError;
+                    stream->Release();
+                }
             }
         }
     }

@@ -168,7 +168,8 @@ def inspect(path, *, artifacts=None, checkpoint=None):
         else:
             block('missing_artifact', '尚未选择已有原生宿主和控制桥。', 'artifacts', '选择已有构建目录，无需重新安装。')
         result['launch_readiness'] = 'blocked' if result['blockers'] else 'ready'
-    native_engines = {'godot4': 'godot', 'hsp_authored_candidate': 'hsp3', 'unity_mono': 'unity_mono'}
+    native_engines = {'godot4': 'godot', 'hsp_authored_candidate': 'hsp3', 'unity_mono': 'unity_mono',
+                      'emuera_authored_candidate': 'emuera'}
     if result['launch_readiness'] == 'ready' and result['engine'] in native_engines:
         from .native_checkpoint import _recipe
         if _recipe(native_engines[result['engine']]).storage_profile(result['root']):
@@ -184,9 +185,9 @@ def inspect(path, *, artifacts=None, checkpoint=None):
                 from plugins.rpgmaker_js.prepare import checkpoint_snapshot
                 result['checkpoint'] = checkpoint_snapshot(checkpoint, engine=result['engine'],
                     source=result['root'], artifacts=artifacts)
-            elif result.get('adapter') in ('easyrpg_authored', 'gamemaker_authored'):
+            elif result.get('adapter') in ('easyrpg_authored', 'gamemaker_authored', 'artemis_authored', 'tyrano_authored', 'renpy_authored', 'flash_authored'):
                 from .authored_checkpoint import checkpoint_snapshot
-                engine = 'easyrpg' if result['adapter'] == 'easyrpg_authored' else 'gamemaker'
+                engine = 'tyranoscript' if result['adapter'] == 'tyrano_authored' else result['adapter'].removesuffix('_authored')
                 result['checkpoint'] = checkpoint_snapshot(checkpoint, engine=engine,
                     source=result['root'], artifacts=artifacts)
             elif result.get('storage_probe'):
@@ -256,6 +257,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                                 '会话内安装 Lua 输入桥，独立桌面启动，首图合格前保持零输入',
                                 '普通场景采样后分别确认按下与松开；保存和临时目录留在副本内',
                                 '结束自有进程树并复核原场景和运行时；不分发商业 EXE 或 DLL'])
+        _authored_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] == 'flash_authored_candidate':
         from plugins.flash import prepare as flash
@@ -267,6 +269,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                        changes=['复制已登记自写 SWF 与 Ruffle Web 资源至会话目录',
                                 '独立桌面使用固定 Edge 和独立用户配置，首图合格后保持输入暂停',
                                 '停止时回收本次浏览器进程树并核对原作品及组件摘要'])
+        _authored_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] in ('unity_mono', 'unity_il2cpp'):
         from plugins.unity import prepare as unity
@@ -288,6 +291,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                                 '随机产品标识使用目录联接将 LocalLow 游戏数据留在 QA 会话内',
                                 '启动后确认输入暂停、松键及有效引擎首图；不宣称停止 Unity 仿真',
                                 '结束自有进程，核对原目录、原存档和 PlayerPrefs；移除自有联接，保留新进度'])
+        unity.validate_runtime_paths(payload, profile)
         _native_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] in ('rpgmaker_mv', 'rpgmaker_mz'):
@@ -374,6 +378,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                        changes=['仅复制登记的自写脚本和固定运行时文件，不复制商业工程、原存档或原持久数据',
                                 '初始暂停，零输入等待有效首图；存档、持久数据和临时文件留在新会话目录',
                                 '结束自有进程并核对原样本及运行时；保留回执与截图'])
+        _authored_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] == 'tyrano_authored_candidate':
         from plugins.tyrano import prepare as tyrano
@@ -385,6 +390,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                        changes=['仅复制已登记运行组件与自写场景，不带商业工程、存档或浏览器数据',
                                 '在独立桌面初始暂停，零输入等待有效首图；用户数据与临时文件留在会话内',
                                 '结束自有进程并核对原组件和场景；保留回执与截图'])
+        _authored_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] == 'emuera_authored_candidate':
         from plugins.emuera import prepare as emuera
@@ -396,6 +402,8 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                        changes=['仅复制已登记的运行时与自写场景；在副本中构建 GameQA 启动器',
                                 '在独立桌面暂停等待首图，存档和临时文件留在新会话目录',
                                 '结束自有进程并核对原组件和场景，保留回执与截图'])
+        emuera.validate_runtime_paths(payload)
+        _native_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     if result['engine'] == 'kirikiri_authored_candidate':
         from plugins.kirikiri import prepare_authored as kirikiri
@@ -417,6 +425,7 @@ def make_plan(source, destination, *, artifacts, checkpoint=None):
                        data_policy='blank-authored-hsp-private-output', desktop='private',
                        changes=['仅复制登记的自写字节码、固定运行时和本机构建的控制桥',
                                 '使用独立桌面，等待暂停首图，保留截图、回执和隔离副本'])
+        hsp.validate_runtime_paths(payload)
         _native_checkpoint_plan(payload, result, destination)
         return {**payload, 'fingerprint': fingerprint(payload)}
     keys = ('game.exe', 'game.ini', 'data.dts', 'runtime.rts', 'system.dat', 'environment.evs')
@@ -452,8 +461,15 @@ def _authored_checkpoint_plan(payload, inspected, destination):
     if checkpoint is not None:
         validate_destination(checkpoint['directory'], destination)
         payload['checkpoint'] = checkpoint
-        payload['data_policy'] = 'checkpoint-authored-slot-1-private-runtime'
-        payload['changes'].append('只读核验已停止样本的自产槽 1 与来源记录；准备阶段复制后生成完整性基线，不覆盖旧会话或原档')
+        if payload['engine'] == 'renpy':
+            payload['data_policy'] = 'checkpoint-authored-renpy-single-save-private'
+            payload['changes'].append('只迁移正常停机自写场景的原生槽 1；不复制持久数据、签名密钥或控制身份，保留引擎原生跨会话读档确认')
+        elif payload['engine'] in ('artemis', 'tyranoscript'):
+            payload['data_policy'] = 'checkpoint-authored-single-save-private-runtime'
+            payload['changes'].append('只读核验已停止自写场景的单一游戏进度档与来源记录；准备阶段复制后生成完整性基线，不迁移备份或未完成写入，不覆盖旧会话')
+        else:
+            payload['data_policy'] = 'checkpoint-authored-slot-1-private-runtime'
+            payload['changes'].append('只读核验已停止样本的自产槽 1 与来源记录；准备阶段复制后生成完整性基线，不覆盖旧会话或原档')
 
 
 def revalidate_plan(plan):

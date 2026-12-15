@@ -13,6 +13,8 @@ import sys
 import time
 import uuid
 
+import psutil
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gameqakit.control_time import validate_payload
 from gameqakit.desktop import DesktopProcess
@@ -91,6 +93,7 @@ class Supervisor:
         self.stopping = None
         self.closing = False
         self.workers = []
+        self.worker_identities = []
         self.reason = 'target_exited'
 
     def state(self):
@@ -205,6 +208,8 @@ class Supervisor:
         self.capture = dict(worker=worker, started=time.monotonic(), token=token,
                             destination=destination, purpose=purpose)
         self.workers.append(worker.pid)
+        process = psutil.Process(worker.pid)
+        self.worker_identities.append(dict(pid=worker.pid, created=process.create_time(), exe=process.exe()))
         worker.run()
 
     def poll_capture(self):
@@ -354,7 +359,8 @@ class Supervisor:
             active = self.active
             publish(self.directory / 'termination.json', dict(self.identity, reason=self.reason, error=self.error,
                 elapsed_ms=int((time.monotonic() - self.started) * 1000), target_alive=self.target.alive(),
-                capture_worker_pids=self.workers, pending_command=active['request']['id'] if active else None,
+                capture_worker_pids=self.workers, capture_worker_identities=self.worker_identities,
+                pending_command=active['request']['id'] if active else None,
                 press_consumed=active['press'] if active else False,
                 release_consumed=active['release'] if active else False))
         return 0 if self.reason in ('target_exited', 'stop_requested') else 4

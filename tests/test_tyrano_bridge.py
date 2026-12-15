@@ -183,6 +183,33 @@ class TyranoBridgeTests(unittest.TestCase):
         self.assertIs(loaded['muted'], True)
         self.assertIs(self.client.status().get('audio_muted'), True)
 
+    def test_startup_capture_records_native_paint_and_renderer_readiness(self):
+        from tests.tyrano_paint_fixture import install_paint_probe, read_probe
+        install_paint_probe(self)
+        state = self.start(allow_error=True)
+        records = read_probe(self.root)
+        captures = [row for row in records if row['kind'] == 'capture-end']
+        self.assertTrue(captures, records)
+        self.assertGreater(captures[0]['readyDraws'], 0, records)
+        self.assertFalse(captures[0]['empty'], records)
+        self.assertTrue(state['connected'], state)
+        self.assertFalse(state.get('error'), {'state': state, 'paint': records})
+        with Image.open(self.root / 'native-capture-1.png') as image:
+            self.assertEqual(image.size, (captures[0]['size']['width'], captures[0]['size']['height']))
+            self.assertAlmostEqual(image.width / image.height, 480 / 320)
+            self.assertGreater(len(image.getcolors(image.width * image.height)), 2)
+
+    def test_first_ready_pump_does_not_capture_an_unpainted_frame(self):
+        from tests.tyrano_paint_fixture import install_paint_probe, read_probe
+        install_paint_probe(self, eager_pump=True)
+        state = self.start(allow_error=True)
+        records = read_probe(self.root)
+        self.assertTrue(state['connected'], state)
+        self.assertFalse(state.get('error'), {'state': state, 'paint': records})
+        captures = [row for row in records if row['kind'] == 'capture-end']
+        self.assertTrue(captures, records)
+        self.assertLess(max(captures[0]['dark'], captures[0]['light']) / captures[0]['count'], .999, records)
+
     def test_initial_pause_and_continuing_observations(self):
         state = self.start()
         self.assertEqual(state.get('engine'), 'tyranoscript')

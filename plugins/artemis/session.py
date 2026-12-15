@@ -3,11 +3,11 @@ from pathlib import Path
 import shutil
 
 from gameqakit.admission import file_digest, no_links
-from gameqakit.duration_session import DurationSession
+from gameqakit.authored_checkpoint import AuthoredCheckpointSession
 from . import host, prepare as recipe
 
 
-class ArtemisSession(DurationSession):
+class ArtemisSession(AuthoredCheckpointSession):
     def __init__(self, plan):
         super().__init__(plan, recipe, recipe.RUNTIME)
 

@@ -1,11 +1,13 @@
 """Run the registered Tyrano fixture under the existing Electron watchdog."""
 import hashlib
+import os
 from pathlib import Path
 import shutil
 from threading import Thread
 import time
 import uuid
 
+from gameqakit import authored_checkpoint as checkpoint
 from gameqakit.admission import file_digest, no_links, revalidate_plan
 from gameqakit.admission_runtime import validate_ready
 from gameqakit.control import BridgeClient
@@ -31,6 +33,7 @@ class TyranoSession:
         self.host = self.bridge = None
         self.host_error = None
         self.pid = None
+        self.checkpoint_processes = []
 
     def _copied_digests(self):
         return {p.relative_to(self.runtime).as_posix(): file_digest(p) for p in recipe.tree_files(self.runtime)}
@@ -65,9 +68,27 @@ class TyranoSession:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(body)
             baseline[name] = hashlib.sha256(body).hexdigest()
+        origin = self.plan.get('checkpoint')
+        if origin is not None:
+            for name, digest in origin['files'].items():
+                source, destination = Path(origin['directory']) / name, self.root / name
+                no_links(source)
+                shutil.copyfile(source, destination)
+                if checkpoint._save(destination, 'tyranoscript') != digest:
+                    raise ValueError('checkpoint_copy_changed')
+                baseline[destination.relative_to(self.runtime).as_posix()] = digest
+            self._check_origin()
+            write_json(self.root / 'checkpoint-before.json', origin)
         if self._copied_digests() != baseline:
             raise ValueError("runtime_changed: TyranoScript copied files do not match the registration")
         self.baseline = baseline
+
+    def _check_origin(self):
+        origin = self.plan.get('checkpoint')
+        if origin is not None and checkpoint.checkpoint_snapshot(
+                origin['directory'], engine='tyranoscript', source=self.plan['source'],
+                artifacts=self.plan['artifacts']) != origin:
+            raise ValueError('checkpoint_changed')
 
     def _watch(self):
         try:
@@ -82,12 +103,18 @@ class TyranoSession:
                 or recipe.artifact_digests(self.plan["artifacts"]) != self.plan["artifact_digests"]
                 or self._copied_digests() != self.baseline):
             raise ValueError("runtime_changed: TyranoScript scene or runtime changed")
+        self._check_origin()
+        if self.plan.get('checkpoint') is not None and checkpoint._record(
+                self.root / 'checkpoint-before.json') != self.plan['checkpoint']:
+            raise ValueError('checkpoint_changed')
         no_links(self.directory)
         if any(self.directory.iterdir()) or {p.name for p in self.root.iterdir()} - {
-                "runtime", "bridge", "session.json", "start.request.json", "stop.request"}:
+                "runtime", "bridge", "session.json", "start.request.json", "stop.request",
+                *(('checkpoint-before.json',) if self.plan.get('checkpoint') is not None else ())}:
             raise ValueError("TyranoScript 会话包含未登记的文件")
         if cancelled():
             raise InterruptedError("接入已取消")
+        self.checkpoint_processes = [checkpoint._identity(os.getpid())]
         self.host = _Watchdog(target=self._watch, daemon=True)
         self.host.start()
         deadline = time.monotonic() + 15
@@ -99,6 +126,7 @@ class TyranoSession:
             if self.bridge is None and (self.directory / "connection.json").is_file():
                 meta = read_json(self.directory / "connection.json")
                 self.pid = meta["pid"]
+                self.checkpoint_processes.append(checkpoint._identity(self.pid))
                 self.bridge = BridgeClient(self.directory, pid=self.pid, exe_path=str(self.executable))
             if self.bridge:
                 state = self.bridge.status()
@@ -152,5 +180,25 @@ class TyranoSession:
             result["release_error"] = release_error
         if ended:
             result["termination_reason"] = ended["reason"]
+        try:
+            self._check_origin()
+        except (OSError, ValueError) as exc:
+            result.update(state='cleanup_failed', checkpoint_unchanged=False, checkpoint_error=str(exc))
+        else:
+            if self.plan.get('checkpoint') is not None:
+                result['checkpoint_unchanged'] = True
+        if result['state'] == 'stopped' and release is True and self.checkpoint_processes:
+            try:
+                slot = checkpoint._slot(self.root, 'tyranoscript')
+                if ended.get('reason') != 'stop_requested' or ended.get('error'):
+                    raise ValueError('checkpoint_requires_normal_stop')
+                proof = dict(schema_version=1, engine='tyranoscript', directory=str(self.root.resolve()),
+                             session_id=self.session, source_digests=self.plan['source_digests'],
+                             artifact_digests=self.plan['artifact_digests'], processes=self.checkpoint_processes,
+                             files={checkpoint.SLOTS['tyranoscript']: checkpoint._save(slot, 'tyranoscript')})
+                write_json(self.root / 'checkpoint-origin.json', proof)
+                result['checkpoint_available'] = True
+            except (OSError, ValueError) as exc:
+                result.update(checkpoint_available=False, checkpoint_error=str(exc))
         write_json(self.root / "cleanup.json", result)
         return result

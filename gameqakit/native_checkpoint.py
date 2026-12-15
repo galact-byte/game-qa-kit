@@ -1,4 +1,4 @@
-"""固定 Godot、HSP、Unity 自写探针的单档停机来源核验与复制。"""
+"""固定原生自写探针的单档停机来源核验与复制。"""
 from __future__ import annotations
 
 import hashlib
@@ -13,8 +13,11 @@ from .admission import file_digest, no_links
 from .sessions import read_json, write_json
 
 SLOTS = {'godot': 'appdata/gameqa-godot-fixture/progress.json',
-         'hsp3': 'runtime/progress.bin', 'unity_mono': 'savedata/progress.json'}
-EXECUTABLES = {'godot': 'godot-runtime.exe', 'hsp3': 'hsp3.exe', 'unity_mono': 'GameQaUnityProbe.exe'}
+         'hsp3': 'runtime/progress.bin', 'unity_mono': 'savedata/progress.json', 'emuera': 'runtime/save01.sav'}
+EXECUTABLES = {'godot': 'godot-runtime.exe', 'hsp3': 'hsp3.exe', 'unity_mono': 'GameQaUnityProbe.exe',
+               'emuera': 'GameQaEmuera.exe'}
+# Only the fixed fixture's native output is registered; arbitrary Emuera saves remain unsupported.
+EMUERA_SAVE_SHA256 = '78af50de7ad68b9f0a33dfa9414365074e27e4b27e45af8e3252832dc44a3e65'
 RECORDS = ('checkpoint-origin.json', 'session.json', 'cleanup.json', 'bridge/connection.json')
 
 
@@ -25,6 +28,8 @@ def _recipe(engine):
         from plugins.hsp import prepare_authored as prepare
     elif engine == 'unity_mono':
         from plugins.unity import prepare
+    elif engine == 'emuera':
+        from plugins.emuera import prepare
     else:
         raise ValueError('unsupported_checkpoint_engine')
     return prepare
@@ -46,6 +51,8 @@ def _save(path, engine):
     valid = False
     if engine == 'hsp3':
         valid = len(data) == 4 and 0 <= struct.unpack('<i', data)[0] <= 615
+    elif engine == 'emuera':
+        valid = hashlib.sha256(data).hexdigest() == EMUERA_SAVE_SHA256
     else:
         key = 'version' if engine == 'godot' else 'format'
         fields = {'version', 'x'} if engine == 'godot' else {'format', 'x', 'y'}
@@ -77,12 +84,17 @@ def _slot(root, engine):
             continue
         if path.is_file():
             files.add(path)
-        elif not path.is_dir() or path not in slot.parents:
+        elif not path.is_dir() or (path not in slot.parents and not (
+                engine == 'emuera' and path in {save_root / name for name in
+                    ('csv', 'erb', 'sav', 'appdata', 'localappdata', 'tmp')})):
             raise ValueError('invalid_checkpoint_file')
     if engine == 'hsp3':
         recipe = _recipe(engine)
         files -= {slot.parent / name for name in (recipe.SCRIPT, recipe.RUNTIME, recipe.BRIDGE,
                                                   'observed.json', 'while_probe.txt')}
+    if engine == 'emuera':
+        files -= {save_root / name for name in ('Emuera.exe', 'GameQaEmuera.exe', 'Launcher.cs',
+                                               'csv/GAMEBASE.csv', 'erb/bridge.erb', 'emuera.config')}
     if files != {slot}:
         raise ValueError('checkpoint_slots_not_registered')
     return slot
@@ -154,8 +166,8 @@ class NativeCheckpointSession:
                 if _save(destination, engine) != digest:
                     raise ValueError('checkpoint_changed_during_copy')
             self._check_origin()
-            if engine == 'hsp3':
-                self.baseline.update({'progress.bin': checkpoint['files'][SLOTS[engine]]})
+            if engine in ('hsp3', 'emuera'):
+                self.baseline.update({Path(SLOTS[engine]).name: checkpoint['files'][SLOTS[engine]]})
         self.native_prepared = True
         return result
 
@@ -194,7 +206,9 @@ class NativeCheckpointSession:
             return result
         finally:
             if self.host is not None and self.host.alive():
-                self.native_processes.append(_identity(self.host.pid))
+                pid = self.pid if engine == 'emuera' else self.host.pid
+                if pid is not None:
+                    self.native_processes.append(_identity(pid))
 
     def stop(self):
         result = super().stop()

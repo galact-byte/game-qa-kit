@@ -1,4 +1,4 @@
-"""三个固定原生自写存读档探针的停机来源与单档迁移边界。"""
+"""固定原生自写存读档探针的停机来源与单档迁移边界。"""
 import copy
 import os
 from pathlib import Path
@@ -11,10 +11,12 @@ from gameqakit import admission
 from gameqakit.sessions import read_json, write_json
 
 SLOTS = {'godot': 'appdata/gameqa-godot-fixture/progress.json',
-         'hsp3': 'runtime/progress.bin', 'unity_mono': 'savedata/progress.json'}
+         'hsp3': 'runtime/progress.bin', 'unity_mono': 'savedata/progress.json', 'emuera': 'runtime/save01.sav'}
 CONTENTS = {'godot': b'{"version":1,"x":84.0}', 'hsp3': struct.pack('<i', 52),
-            'unity_mono': b'{"format":1,"x":0.6,"y":0.0}'}
-EXECUTABLES = {'godot': 'godot-runtime.exe', 'hsp3': 'hsp3.exe', 'unity_mono': 'GameQaUnityProbe.exe'}
+            'unity_mono': b'{"format":1,"x":0.6,"y":0.0}',
+            'emuera': (Path(__file__).parent / 'emuera_fixture/storage-save01.sav').read_bytes()}
+EXECUTABLES = {'godot': 'godot-runtime.exe', 'hsp3': 'hsp3.exe', 'unity_mono': 'GameQaUnityProbe.exe',
+               'emuera': 'GameQaEmuera.exe'}
 
 
 class NativeCheckpointTests(unittest.TestCase):
@@ -128,6 +130,17 @@ class NativeCheckpointTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'invalid_checkpoint_save'):
                         self.module._save(slot, engine)
 
+    def test_emuera_only_registered_authored_save_is_accepted(self):
+        source, artifacts, origin, slot = self.origin('emuera')
+        for body in (CONTENTS['emuera'].replace(b'123', b'999', 1), b'731516\n1000\nforeign-save',
+                     b'{}', CONTENTS['emuera'] + b'extra'):
+            with self.subTest(body=body[:40]):
+                slot.write_bytes(body)
+                with self.assertRaisesRegex(ValueError, 'invalid_checkpoint_save'):
+                    self.module._save(slot, 'emuera')
+        slot.write_bytes(CONTENTS['emuera'])
+        self.assertEqual(self.module._save(slot, 'emuera'), admission.file_digest(slot))
+
     def test_live_process_even_with_stopped_metadata_is_refused(self):
         import psutil
         process = psutil.Process()
@@ -184,6 +197,22 @@ class NativeCheckpointTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'checkpoint_prepare_incomplete'):
                     session.start()
                 self.assertFalse(session.started)
+
+    def test_emuera_host_empty_environment_directories_do_not_block_checkpoint(self):
+        source, artifacts, origin, slot = self.origin('emuera')
+        for name in ('csv', 'erb', 'sav', 'appdata', 'localappdata', 'tmp'):
+            (slot.parent / name).mkdir()
+        snapshot = self.snapshot('emuera', source, artifacts, origin)
+        self.assertEqual(snapshot['files'], {SLOTS['emuera']: admission.file_digest(slot)})
+        for name in ('appdata', 'localappdata', 'tmp'):
+            extra = slot.parent / name / 'unexpected.sav'
+            extra.write_bytes(b'unregistered')
+            with self.subTest(directory=name), self.assertRaises(ValueError):
+                self.snapshot('emuera', source, artifacts, origin)
+            extra.unlink()
+        (slot.parent / 'unknown-empty').mkdir()
+        with self.assertRaises(ValueError):
+            self.snapshot('emuera', source, artifacts, origin)
 
     def test_unregistered_source_and_overlapping_paths_are_refused(self):
         source, artifacts, origin, slot = self.origin('godot')

@@ -41,9 +41,10 @@ class SuiteEmueraTests(unittest.TestCase):
                 images.append(row)
         return result, images
 
-    def prepare(self, client):
+    def prepare(self, client, checkpoint=None):
         result = self.rpc(client, 'game_inspect', path=str(self.source), artifacts=COMPONENTS,
-                          destination=str(self.destination))
+                          destination=str(self.destination),
+                          **({'checkpoint': str(checkpoint)} if checkpoint is not None else {}))
         self.rpc(client, 'game_prepare', plan=result['plan'], request_id='prepare-' + self.destination.name, confirm=True)
         self.wait_state(client, 'prepared')
         return result['plan']

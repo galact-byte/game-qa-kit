@@ -1,4 +1,5 @@
 """Run the registered Ren'Py fixture with the existing duration bridge."""
+import os
 from pathlib import Path
 import shutil
 import time
@@ -6,6 +7,7 @@ import uuid
 
 from gameqakit.admission import no_links, revalidate_plan
 from gameqakit.admission_runtime import validate_ready
+from gameqakit.authored_checkpoint import SLOTS, _identity, _save, _slot, checkpoint_snapshot
 from gameqakit.control import BridgeClient, write_connection
 from gameqakit.desktop import DesktopProcess
 from gameqakit.sessions import read_json, write_json
@@ -21,6 +23,7 @@ class RenpySession:
         self.root = Path(plan['destination'])
         self.runtime = self.root / 'runtime'
         self.host = self.bridge = self.baseline = None
+        self.checkpoint_processes = []
 
     def prepare(self):
         revalidate_plan(self.plan)
@@ -44,7 +47,23 @@ class RenpySession:
             shutil.copyfile(source, target)
         if recipe.tree_digests(self.runtime) != expected:
             raise ValueError('runtime_changed: RenPy copied files do not match the registration')
+        checkpoint = self.plan.get('checkpoint')
+        if checkpoint is not None:
+            name = SLOTS['renpy']
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(checkpoint['directory']) / name, target)
+            if _save(target, 'renpy') != checkpoint['files'][name]:
+                raise ValueError('checkpoint_copy_changed')
+            self._check_origin()
+            write_json(self.root / 'checkpoint-before.json', checkpoint)
         self.baseline = expected
+
+    def _check_origin(self):
+        checkpoint = self.plan.get('checkpoint')
+        if checkpoint is not None and checkpoint_snapshot(checkpoint['directory'], engine='renpy',
+                source=self.plan['source'], artifacts=self.plan['artifacts']) != checkpoint:
+            raise ValueError('checkpoint_changed')
 
     def start(self, cancelled=lambda: False):
         if self.baseline is None or self.host is not None:
@@ -53,15 +72,26 @@ class RenpySession:
                 or recipe.artifact_digests(self.plan['artifacts']) != self.plan['artifact_digests']
                 or recipe.tree_digests(self.runtime) != self.baseline):
             raise ValueError('runtime_changed: RenPy sample or runtime changed')
+        self._check_origin()
+        checkpoint = self.plan.get('checkpoint')
+        if checkpoint is not None:
+            if read_json(self.root / 'checkpoint-before.json') != checkpoint:
+                raise ValueError('checkpoint_changed')
+            expected_saves = {name.removeprefix('saves/'): digest for name, digest in checkpoint['files'].items()}
+            if recipe.tree_digests(self.root / 'saves') != expected_saves:
+                raise ValueError('checkpoint_copy_changed')
         for name in self.private_dirs:
             directory = self.root / name
             no_links(directory)
+            if name == 'saves' and checkpoint is not None:
+                continue
             if any(directory.iterdir()):
                 raise ValueError(f'启动前目录须为空：{name}')
         if cancelled():
             raise InterruptedError('接入已取消')
         if {path.name for path in self.root.iterdir()} - {
-                *self.private_dirs, 'runtime', 'session.json', 'start.request.json'}:
+                *self.private_dirs, 'runtime', 'session.json', 'start.request.json',
+                *(['checkpoint-before.json'] if checkpoint is not None else [])}:
             raise ValueError('RenPy 会话根目录包含未登记的文件')
         directory = self.root / 'bridge'
         session = uuid.uuid4().hex
@@ -77,6 +107,7 @@ class RenpySession:
             if key.upper().startswith(('RENPY_', 'SDL_', 'ANDROID_')) and key not in env:
                 self.host.env.pop(key)
         self.host.__enter__()
+        self.checkpoint_processes = [_identity(os.getpid()), _identity(self.host.pid)]
         write_connection(directory, {'protocol': 2, 'session_id': session, 'pid': self.host.pid,
                                      'exe_path': str(executable), 'engine': 'renpy'})
         self.bridge = BridgeClient(directory, pid=self.host.pid, exe_path=str(executable))
@@ -136,5 +167,28 @@ class RenpySession:
                   'release_confirmed': release, **checks, 'runtime_retained': self.runtime.exists()}
         if release_error:
             result['release_error'] = release_error
+        try:
+            self._check_origin()
+        except (OSError, ValueError) as exc:
+            result.update(state='cleanup_failed', checkpoint_unchanged=False, checkpoint_error=str(exc))
+        else:
+            if self.plan.get('checkpoint') is not None:
+                result['checkpoint_unchanged'] = True
+        if result['state'] == 'stopped' and release is True and self.checkpoint_processes:
+            try:
+                slot = _slot(self.root, 'renpy')
+                connection = read_json(self.root / 'bridge/connection.json')
+                write_json(self.root / 'bridge/termination.json', dict(engine='renpy',
+                    session_id=connection['session_id'], pid=pid,
+                    exe_path=str(self.runtime / recipe.EXECUTABLE), target_alive=False,
+                    reason='stop_requested', capture_worker_pids=[]))
+                proof = dict(schema_version=1, engine='renpy', directory=str(self.root.resolve()),
+                    session_id=connection['session_id'], source_digests=self.plan['source_digests'],
+                    artifact_digests=self.plan['artifact_digests'], processes=self.checkpoint_processes,
+                    files={SLOTS['renpy']: _save(slot, 'renpy')})
+                write_json(self.root / 'checkpoint-origin.json', proof)
+                result['checkpoint_available'] = True
+            except (OSError, ValueError, KeyError) as exc:
+                result.update(checkpoint_available=False, checkpoint_error=str(exc))
         write_json(self.root / 'cleanup.json', result)
         return result
