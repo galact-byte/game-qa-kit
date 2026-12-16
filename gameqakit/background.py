@@ -10,7 +10,12 @@ import uuid
 from pathlib import Path
 
 
-FIELDS = {'kind', 'cx', 'cy', 'end_cx', 'end_cy', 'steps', 'hold_ms', 'interval_ms', 'delta', 'command_id'}
+BACKEND_VERSION = 'win32-postmessage-v2'
+KEY_CODES = {'backspace': 8, 'tab': 9, 'enter': 13, 'escape': 27,
+             'left': 37, 'up': 38, 'right': 39, 'down': 40,
+             'home': 36, 'end': 35, 'delete': 46}
+FIELDS = {'kind', 'cx', 'cy', 'end_cx', 'end_cy', 'steps', 'hold_ms', 'interval_ms',
+          'delta', 'command_id', 'key', 'text', 'verify_region'}
 
 
 def _integer(value, low, high, name):
@@ -19,16 +24,42 @@ def _integer(value, low, high, name):
     return value
 
 
+def validate_region(region, width, height):
+    if not isinstance(region, (list, tuple)) or len(region) != 4 or any(type(v) is not int for v in region):
+        raise ValueError('region 须为 [x, y, width, height] 整数数组')
+    x, y, w, h = region
+    if x < 0 or y < 0 or w < 1 or h < 1 or x + w > width or y + h > height:
+        raise ValueError('region 超出客户区或尺寸无效')
+    return [x, y, w, h]
+
+
 def validate_action(action, width, height):
     if not isinstance(action, dict) or set(action) - FIELDS:
         raise ValueError('输入含未知字段，不允许重定向目标或执行其他操作')
     kind = action.get('kind')
-    if kind not in ('click', 'drag', 'wheel'):
-        raise ValueError('仅支持 click、drag、wheel')
+    if kind not in ('click', 'drag', 'wheel', 'key', 'text'):
+        raise ValueError('仅支持 click、drag、wheel、key、text')
     result = dict(action)
+    result['interval_ms'] = _integer(action.get('interval_ms', 600), 600, 1000, 'interval_ms')
+    if 'verify_region' in action:
+        result['verify_region'] = validate_region(action['verify_region'], width, height)
+    if kind in ('key', 'text'):
+        if set(action) - {'kind', kind, 'hold_ms', 'interval_ms', 'command_id', 'verify_region'}:
+            raise ValueError('键盘动作不可混用鼠标坐标或其他输入')
+        if kind == 'key':
+            if not isinstance(action.get('key'), str) or action['key'] not in KEY_CODES:
+                raise ValueError('key 仅支持具名导航键，不支持修饰键或快捷键')
+            result['hold_ms'] = _integer(action.get('hold_ms', 600), 600, 10000, 'hold_ms')
+        else:
+            text = action.get('text')
+            if not isinstance(text, str) or not 1 <= len(text) <= 128 or any(
+                    ord(c) < 32 or 0x7f <= ord(c) <= 0x9f or 0xd800 <= ord(c) <= 0xdfff or ord(c) > 0xffff for c in text):
+                raise ValueError('text 须为 1..128 个 BMP 字符；不含控制字符、换行、代理项或 emoji 等非 BMP 字符')
+        return result
+    if 'key' in action or 'text' in action:
+        raise ValueError('鼠标动作不可混用键盘输入')
     for key, maximum in (('cx', width - 1), ('cy', height - 1)):
         result[key] = _integer(action.get(key), 0, min(maximum, 32767), key)
-    result['interval_ms'] = _integer(action.get('interval_ms', 600), 600, 1000, 'interval_ms')
     if kind == 'drag':
         for key, maximum in (('end_cx', width - 1), ('end_cy', height - 1)):
             result[key] = _integer(action.get(key), 0, min(maximum, 32767), key)
@@ -42,8 +73,23 @@ def validate_action(action, width, height):
     return result
 
 
-def perform_action(action, width, height, post, *, sleep=time.sleep):
+def perform_action(action, width, height, post, *, post_key=None, sleep=time.sleep):
     action = validate_action(action, width, height)
+    if action['kind'] in ('key', 'text'):
+        if post_key is None:
+            raise ValueError('后端没有键盘消息通路')
+        if action['kind'] == 'key':
+            vk = KEY_CODES[action['key']]
+            try:
+                post_key(0x100, vk)
+                sleep(action['hold_ms'] / 1000)
+            finally:
+                post_key(0x101, vk)
+        else:
+            data = action['text'].encode('utf-16-le')
+            for i in range(0, len(data), 2):
+                post_key(0x102, int.from_bytes(data[i:i + 2], 'little'))
+        return {'messages_posted': True, 'game_responded': None, 'kind': action['kind']}
     x, y = action['cx'], action['cy']
     interval = action['interval_ms'] / 1000
     post(0x200, 0, x, y)
@@ -108,7 +154,11 @@ class Manager:
             raise RuntimeError('后台代理未运行，请先 background_start')
         result = native.request(self.pipe, self.agent_pid, value)
         if result.get('error'):
-            raise RuntimeError(result['error'])
+            error = RuntimeError(result['error'])
+            for field in ('position_diagnostics', 'capture_diagnostics', 'rejected_png', 'rejected_save_error'):
+                if field in result:
+                    setattr(error, field, result[field])
+            raise error
         return result
 
     def _exited_status(self):
@@ -149,12 +199,50 @@ class Manager:
             raise ValueError('输入必须带唯一 command_id；同编号重试返回原结果')
         return self._request({'op': 'input', 'action': action})
 
-    def capture(self, out):
+    def enable_maa_gestures(self, binding, stop_file, *, window_position=False):
+        """仅当前精确目标启用专用轨迹；通用 input 校验保持不变。"""
+        if not isinstance(window_position, bool):
+            raise ValueError('window_position 必须为布尔值')
+        return self._request({'op': 'enable_maa_gestures', 'binding': binding, 'stop_file': stop_file,
+                              'window_position': window_position})
+
+    def maa_gesture(self, action):
+        return self._request({'op': 'maa_gesture', 'action': action})
+
+    def capture(self, out, region=None, *, rejected_out=None):
         from PIL import Image
         out = Path(out)
         if not out.is_absolute() or out.suffix.lower() != '.png' or out.exists():
             raise ValueError('截图必须使用尚不存在的绝对 PNG 路径')
-        result = self._request({'op': 'capture'})
+        if rejected_out is not None:
+            rejected_out = Path(rejected_out)
+            if (not rejected_out.is_absolute() or rejected_out.suffix.lower() != '.png'
+                    or rejected_out.exists() or rejected_out.resolve() == out.resolve()):
+                raise ValueError('拒收帧必须使用独立、尚不存在的绝对 PNG 路径')
+        try:
+            result = self._request({'op': 'capture', **({'region': region} if region is not None else {}),
+                                    **({'retain_rejected': True} if rejected_out is not None else {})})
+        except RuntimeError as error:
+            encoded = getattr(error, 'rejected_png', None)
+            if hasattr(error, 'rejected_png'):
+                del error.rejected_png
+            if rejected_out is not None and encoded is not None:
+                try:
+                    data = base64.b64decode(encoded, validate=True)
+                    with Image.open(io.BytesIO(data)) as image:
+                        if image.format != 'PNG':
+                            raise ValueError('拒收帧不是有效 PNG')
+                        size = list(image.size)
+                        image.verify()
+                    rejected_out.parent.mkdir(parents=True, exist_ok=True)
+                    with rejected_out.open('xb') as stream:
+                        stream.write(data)
+                    error.rejected_artifact = {'out': str(rejected_out), 'size': size,
+                        'sha256': hashlib.sha256(data).hexdigest(),
+                        'classification': 'rejected_not_for_recognition'}
+                except Exception as evidence_error:
+                    error.rejected_save_error = str(evidence_error)
+            raise
         data = base64.b64decode(result.pop('png'), validate=True)
         with Image.open(io.BytesIO(data)) as image:
             image.verify()
@@ -162,7 +250,9 @@ class Manager:
         # 特权端不接收落盘路径；避免代理成为任意特权文件写入接口。
         with out.open('xb') as stream:
             stream.write(data)
-        return {**result, 'out': str(out), 'sha256': hashlib.sha256(data).hexdigest()}
+        return {**result, 'out': str(out), 'sha256': hashlib.sha256(data).hexdigest(),
+                'coordinate_space': 'target_client_pixels',
+                'image_to_client': {'scale': [1, 1], 'offset': result['region'][:2] if result['region'] is not None else [0, 0]}}
 
     def stop(self):
         from . import background_agent as native
@@ -179,7 +269,8 @@ class Manager:
                 self._exited_status()
                 native.k.CloseHandle(self.handle)
                 self.handle = None
-            if self.child:
+            if self.child and (not self.handle or self.child.poll() is not None):
+                # 原生退出码可能先于 Popen 句柄信号可见；确认退出后仍须有界回收。
                 self.child.wait(timeout=2)
                 self.child = None
 

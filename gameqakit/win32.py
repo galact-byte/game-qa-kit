@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import ctypes
+import io
 import os
+import time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -255,10 +257,10 @@ def client_size(hwnd: int) -> tuple[int, int]:
     return rect.right - rect.left, rect.bottom - rect.top
 
 
-def _frame_blank_ratio(raw: bytes, w: int, h: int) -> float:
+def _frame_blank_counts(raw: bytes, w: int, h: int) -> dict:
     total = w * h
     if total <= 0:
-        return 1.0
+        return {'sampled_black_pixels': 0, 'sampled_white_pixels': 0, 'sampled_pixels': 0}
     step = max(1, total // 20000)
     black = white = sampled = 0
     for i in range(0, total, step):
@@ -269,17 +271,34 @@ def _frame_blank_ratio(raw: bytes, w: int, h: int) -> float:
         elif b == 255 and g == 255 and r == 255:
             white += 1
         sampled += 1
-    return max(black, white) / sampled if sampled else 1.0
+    return {'sampled_black_pixels': black, 'sampled_white_pixels': white, 'sampled_pixels': sampled}
 
 
-def grab_image(hwnd: int, *, window_dc=False):
-    """抓取客户区；window_dc 仅供独立桌面上的 GDI 窗口使用。"""
+def _frame_blank_ratio(raw: bytes, w: int, h: int) -> float:
+    counts = _frame_blank_counts(raw, w, h)
+    return (max(counts['sampled_black_pixels'], counts['sampled_white_pixels'])
+            / counts['sampled_pixels']) if counts['sampled_pixels'] else 1.0
+
+
+def grab_image(hwnd: int, *, window_dc=False, retain_rejected=False):
+    """抓取客户区；显式诊断像素仅附在异常上，永不作为有效图返回。"""
     from PIL import Image
+    if type(retain_rejected) is not bool:
+        raise ValueError('retain_rejected 必须为布尔值')
+    started = time.perf_counter()
     if user32.IsIconic(hwnd):
         raise RuntimeError("游戏窗口已最小化，无法截图；请先把窗口恢复出来（不必置于前台）。")
     w, h = client_size(hwnd)
     if w <= 0 or h <= 0:
         raise RuntimeError(f"客户区尺寸异常 {w}x{h}（窗口最小化或未就绪？）")
+    diagnostics = {'backend': 'BitBlt' if window_dc else 'PrintWindow', 'size': [w, h], 'attempts': []}
+
+    def rejection(message, reason, **details):
+        error = RuntimeError(message)
+        error.capture_diagnostics = {**diagnostics, **details, 'reason': reason,
+                                     'elapsed_ms': (time.perf_counter() - started) * 1000}
+        return error
+
     hwnd_dc = user32.GetDC(hwnd)
     mem_dc = gdi32.CreateCompatibleDC(hwnd_dc)
     bmp = gdi32.CreateCompatibleBitmap(hwnd_dc, w, h)
@@ -287,13 +306,17 @@ def grab_image(hwnd: int, *, window_dc=False):
         gdi32.SelectObject(mem_dc, bmp)
         if window_dc:
             if not gdi32.BitBlt(mem_dc, 0, 0, w, h, hwnd_dc, 0, 0, 0x00CC0020):
-                raise RuntimeError("BitBlt 客户区截图失败，未落盘。")
+                raise rejection("BitBlt 客户区截图失败，未落盘。", 'backend_failed')
         else:
-            ok = bool(user32.PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT | PW_CLIENTONLY))
+            for flags in (PW_RENDERFULLCONTENT | PW_CLIENTONLY, PW_CLIENTONLY):
+                attempt_started = time.perf_counter()
+                ok = bool(user32.PrintWindow(hwnd, mem_dc, flags))
+                diagnostics['attempts'].append({'flags': flags, 'returned': ok,
+                    'elapsed_ms': (time.perf_counter() - attempt_started) * 1000})
+                if ok:
+                    break
             if not ok:
-                ok = bool(user32.PrintWindow(hwnd, mem_dc, PW_CLIENTONLY))
-            if not ok:
-                raise RuntimeError("PrintWindow 截图失败：窗口未就绪或不支持后台渲染，未落盘。")
+                raise rejection("PrintWindow 截图失败：窗口未就绪或不支持后台渲染，未落盘。", 'backend_failed')
         bmi = BITMAPINFO()
         bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
         bmi.bmiHeader.biWidth = w
@@ -303,15 +326,26 @@ def grab_image(hwnd: int, *, window_dc=False):
         bmi.bmiHeader.biCompression = 0
         buffer = (ctypes.c_char * (w * h * 4))()
         if gdi32.GetDIBits(mem_dc, bmp, 0, h, buffer, ctypes.byref(bmi), 0) == 0:
-            raise RuntimeError("GetDIBits 读取像素失败，截图无效，未落盘。")
+            raise rejection("GetDIBits 读取像素失败，截图无效，未落盘。", 'pixels_unavailable')
         raw = bytes(buffer)
     finally:
         gdi32.DeleteObject(bmp)
         gdi32.DeleteDC(mem_dc)
         user32.ReleaseDC(hwnd, hwnd_dc)
-    ratio = _frame_blank_ratio(raw, w, h)
+    counts = _frame_blank_counts(raw, w, h)
+    ratio = max(counts['sampled_black_pixels'], counts['sampled_white_pixels']) / counts['sampled_pixels']
     if ratio >= BLANK_FRAME_RATIO:
-        raise RuntimeError(f"截图疑似无效帧（{ratio * 100:.1f}% 纯黑/白），拒绝落盘。")
+        error = rejection(f"截图疑似无效帧（{ratio * 100:.1f}% 纯黑/白），拒绝落盘。",
+                          'blank_frame', **counts, blank_ratio=ratio, blank_threshold=BLANK_FRAME_RATIO)
+        if retain_rejected:
+            try:
+                with Image.frombuffer('RGB', (w, h), raw, 'raw', 'BGRX', 0, 1) as image:
+                    stream = io.BytesIO()
+                    image.save(stream, 'PNG')
+                    error.rejected_png = stream.getvalue()
+            except Exception as encode_error:
+                error.rejected_save_error = str(encode_error)
+        raise error
     return Image.frombuffer("RGB", (w, h), raw, "raw", "BGRX", 0, 1)
 
 

@@ -51,7 +51,7 @@ events = Path(sys.argv[1]).with_suffix('.jsonl')
 @PROC
 def dispatch(hwnd, message, wparam, lparam):
     global clicked
-    if message in (0x200, 0x201, 0x202, 0x20A):
+    if message in (0x100, 0x101, 0x102, 0x200, 0x201, 0x202, 0x20A):
         x, y = C.c_short(lparam & 0xffff).value, C.c_short((lparam >> 16) & 0xffff).value
         if message == 0x20A:
             point = W.POINT(x, y)
@@ -59,15 +59,16 @@ def dispatch(hwnd, message, wparam, lparam):
             x, y = point.x, point.y
         with events.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps({'message': message, 'wparam': wparam, 'point': [x, y],
-                                     'time': time.monotonic()}) + '\n')
+                                     'time': time.monotonic(),
+                                     'queued_time_ms': int(u.GetMessageTime()) & 0xffffffff}) + '\n')
     if message == 0x202:
         clicked = not clicked
         u.InvalidateRect(hwnd, None, True)
         u.UpdateWindow(hwnd)
         return 0
-    if message in (0xF, 0x318):
+    if message == 0xF:
         paint, rect = PAINT(), W.RECT()
-        dc = u.BeginPaint(hwnd, C.byref(paint)) if message == 0xF else wparam
+        dc = u.BeginPaint(hwnd, C.byref(paint))
         u.GetClientRect(hwnd, C.byref(rect))
         brush = g.CreateSolidBrush(0x992244 if clicked else 0x228844)
         u.FillRect(dc, C.byref(rect), brush)
@@ -76,8 +77,7 @@ def dispatch(hwnd, message, wparam, lparam):
         brush = g.CreateSolidBrush(0x3388bb)
         u.FillRect(dc, C.byref(rect), brush)
         g.DeleteObject(brush)
-        if message == 0xF:
-            u.EndPaint(hwnd, C.byref(paint))
+        u.EndPaint(hwnd, C.byref(paint))
         return 0
     return u.DefWindowProcW(hwnd, message, wparam, lparam)
 

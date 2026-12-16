@@ -14,6 +14,29 @@ from test_bakin_state import ROOT, CSC
 from gameqakit.duration_host import read as read_shared, publish as publish_shared
 
 
+class BakinFixtureDiagnosticsTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'Windows console creation policy')
+    def test_fixture_launch_disables_console_creation(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as temporary:
+            case = BakinRuntimeTests()
+            case.root = Path(temporary)
+            case.executable = Path(temporary) / 'owned-fixture.exe'
+            with mock.patch.object(subprocess, 'Popen', return_value=mock.sentinel.child) as launch:
+                self.assertIs(case.start_fixture(), mock.sentinel.child)
+            self.assertTrue(launch.call_args.kwargs.get('creationflags', 0) & subprocess.CREATE_NO_WINDOW)
+
+    def test_fixture_exit_reports_stderr_and_exit_code(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temporary:
+            case = BakinRuntimeTests()
+            case.root = Path(temporary)
+            (case.root / 'fixture.output.log').write_text('startup diagnostic', encoding='utf-8')
+            case.process = SimpleNamespace(poll=lambda: 42)
+            with self.assertRaisesRegex(AssertionError, 'exit=42.*startup diagnostic'):
+                case.await_value(lambda: False)
+
+
 @unittest.skipUnless(os.name == 'nt' and CSC.is_file(), 'Requires installed Windows .NET Framework compiler')
 class BakinRuntimeTests(unittest.TestCase):
     @classmethod
@@ -33,6 +56,13 @@ class BakinRuntimeTests(unittest.TestCase):
         cls.executable = Path(cls.artifacts.name) / 'RuntimeFixture.exe'
         cls.build_fixture(ROOT / 'plugins/bakin/RuntimeBridge.cs', cls.executable)
 
+    def start_fixture(self):
+        with (self.root / 'fixture.output.log').open('wb') as output:
+            return subprocess.Popen([str(self.executable), str(self.root)],
+                env=dict(os.environ, GAMEQAKIT_BAKIN_BRIDGE=str(self.root)),
+                stdout=output, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='gqk-bakin-runtime-')
         self.addCleanup(self.temporary.cleanup)
@@ -40,8 +70,7 @@ class BakinRuntimeTests(unittest.TestCase):
         for name in ('commands','screenshots'):
             (self.root / name).mkdir()
         self.sequence = 0
-        self.process = subprocess.Popen([str(self.executable), str(self.root)],
-            env=dict(os.environ,GAMEQAKIT_BAKIN_BRIDGE=str(self.root)),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        self.process = self.start_fixture()
         self.addCleanup(self.stop)
         self.await_value(lambda: (self.root / 'fixture.pid').is_file())
         kernel = ctypes.WinDLL('kernel32',use_last_error=True)
@@ -90,7 +119,10 @@ class BakinRuntimeTests(unittest.TestCase):
         while time.monotonic()<deadline:
             result=query()
             if result:return result
-            if self.process.poll() is not None: self.fail('CLR fixture exited unexpectedly')
+            code = self.process.poll()
+            if code is not None:
+                diagnostic = (self.root / 'fixture.output.log').read_text(encoding='utf-8', errors='replace')
+                self.fail('CLR fixture exited unexpectedly (exit=%s): %s' % (code, diagnostic[-4000:]))
             time.sleep(.01)
         self.fail('CLR bridge did not produce expected state before deadline: '+str(self.status()))
 
@@ -146,8 +178,7 @@ class BakinRuntimeTests(unittest.TestCase):
         self.stop()
         (self.root / 'fixture.stop').unlink(missing_ok=True)
         (self.root / 'binding.json').unlink(missing_ok=True)
-        self.process = subprocess.Popen([str(self.executable), str(self.root)],
-            env=dict(os.environ,GAMEQAKIT_BAKIN_BRIDGE=str(self.root)),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        self.process = self.start_fixture()
         self.await_value(lambda: (self.root / 'fixture.pid').is_file() and (self.root / 'fixture.pid').read_text().strip() == str(self.process.pid))
         from types import SimpleNamespace
         from plugins.bakin.prepare import creation_identity
@@ -303,9 +334,7 @@ class BakinRuntimeTests(unittest.TestCase):
         (self.root / 'fixture.stop').unlink()
         (self.root / 'target-startup.json').unlink(missing_ok=True)
         self.publish('binding.json', dict(self.identity, protocol=99))
-        self.process = subprocess.Popen([str(self.executable), str(self.root)],
-            env=dict(os.environ, GAMEQAKIT_BAKIN_BRIDGE=str(self.root)),
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.process = self.start_fixture()
         diagnostic = self.await_value(lambda: read_shared(self.root / 'target-startup.json'))
         if diagnostic.get('phase') != 'failed':
             diagnostic = self.await_value(lambda: value if (value := read_shared(
@@ -324,9 +353,7 @@ class BakinRuntimeTests(unittest.TestCase):
         (self.root / 'fixture.stop').unlink()
         (self.root / 'target-startup.json').unlink(missing_ok=True)
         (self.root / 'binding.json').unlink()
-        self.process = subprocess.Popen([str(self.executable), str(self.root)],
-            env=dict(os.environ, GAMEQAKIT_BAKIN_BRIDGE=str(self.root)),
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.process = self.start_fixture()
         from types import SimpleNamespace
         from plugins.bakin.prepare import creation_identity
         self.identity.update(pid=self.process.pid, creation_id=creation_identity(
@@ -348,9 +375,7 @@ class BakinRuntimeTests(unittest.TestCase):
         # A directory at the diagnostic destination deterministically denies publication.
         (self.root / 'target-startup.json').mkdir()
         (self.root / 'binding.json').unlink()
-        self.process = subprocess.Popen([str(self.executable), str(self.root)],
-            env=dict(os.environ, GAMEQAKIT_BAKIN_BRIDGE=str(self.root)),
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.process = self.start_fixture()
         from types import SimpleNamespace
         from plugins.bakin.prepare import creation_identity
         from plugins.bakin.target import BakinMailbox

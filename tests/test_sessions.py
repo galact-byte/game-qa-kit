@@ -48,6 +48,12 @@ class AtomicStateTests(unittest.TestCase):
         self.path = Path(self.temp.name) / "status.json"
         sessions.write_json(self.path, {"sequence": 1})
 
+    def test_uncontended_host_state_uses_single_rename(self):
+        from gameqakit import duration_host
+        with mock.patch.object(duration_host, 'replace_file', side_effect=AssertionError('multi-step replace')):
+            duration_host.publish(self.path, {'sequence': 2})
+        self.assertEqual(sessions.read_json(self.path), {'sequence': 2})
+
     def test_state_reader_allows_publication_while_previous_version_is_open(self):
         from gameqakit.duration_host import publish
         reading = threading.Event()

@@ -130,7 +130,7 @@ def t_background_start(a):
 def t_background_capture(a):
     import uuid
     out = a.get('out') or str(Path('E:/DevData/gameqa/gameqa-background') / ('shot-' + uuid.uuid4().hex + '.png'))
-    return _BACKGROUND.capture(Path(out))
+    return _BACKGROUND.capture(Path(out), region=a.get('region'))
 
 
 def t_background_input(a):
@@ -470,19 +470,26 @@ TOOLS = {
     'batch_cancel': ('取消本 MCP 的排队，停止自有活动分支；继续轮询确认回收。'
                      '不操作其他批次，不将未知或回收失败计作通过。', _obj({}), lambda a: _BATCH.cancel()),
     'background_start': ('启动仅绑定一个 HWND/PID 的后台窗口代理；默认会请求一次 UAC，须本人同意，不绕过。'
-                         '不置前台、不移动系统鼠标、不注入；HWND/PID 或 profile 均可，未配置 profile 时请显式指定目标。需 confirm=true。',
+                         '不置前台、不移动系统鼠标、不注入；拒绝隐藏目标，不自动显示或改绑。HWND/PID 或 profile 均可，未配置 profile 时请显式指定目标。需 confirm=true。',
                          _obj({**CONFIRM, 'hwnd': {'type': 'integer', 'minimum': 1},
                                'pid': {'type': 'integer', 'minimum': 1}, 'profile': {'type': 'string'},
                                'elevate': {'type': 'boolean', 'default': True}}), t_background_start),
     'background_status': ('查询当前后台代理、绑定身份和就绪状态；不发送游戏输入。',
                           _obj({}), lambda a: _BACKGROUND.status()),
-    'background_capture': ('通过已绑定代理后台截取未最小化窗口的客户区；遮挡无需移开。PrintWindow 不支持时明确失败，无前台回退。'
+    'background_capture': ('通过已绑定代理后台截取未隐藏、未最小化窗口的客户区；普通遮挡无需移开。PrintWindow 不支持时明确失败，无前台回退。'
                            '返回 PNG 路径、尺寸及摘要；out 须为尚不存在的绝对 PNG 路径。',
-                           _obj({'out': {'type': 'string'}}), t_background_capture),
-    'background_input': ('向已绑定窗口 PostMessage 后台鼠标消息，不动系统鼠标、不置前台。'
-                         '支持单击、长按、分段拖动和滚轮；动作间至少 600ms。投递成功不表示游戏响应。'
+                           _obj({'out': {'type': 'string'}, 'region': {'type': 'array', 'items': {'type': 'integer'},
+                                 'minItems': 4, 'maxItems': 4, 'description': '仅回传 [x,y,width,height] 裁切区域，不落盘全窗'}}), t_background_capture),
+    'background_input': ('向固定 HWND PostMessage 消息，不动系统键鼠、不置前台；拒绝向隐藏目标发送新动作，不自动改投子窗口。'
+                         '支持鼠标、具名导航键及 BMP 中文/ASCII 文本；拒绝非 BMP 字符，不支持修饰组合键、IME 或自动焦点设置。'
+                         'verify_region 只比较指定裁切区域前后画面，changed 也不是应用响应确认。动作间至少 600ms。'
                          'command_id 用于去重，超时只用同编号查原结果，不盲目重发。需 confirm=true。',
-                         _obj({**CONFIRM, 'kind': {'type': 'string', 'enum': ['click', 'drag', 'wheel']},
+                         _obj({**CONFIRM, 'kind': {'type': 'string', 'enum': ['click', 'drag', 'wheel', 'key', 'text']},
+                               'key': {'type': 'string', 'enum': ['backspace', 'tab', 'enter', 'escape', 'left', 'right',
+                                                                                'up', 'down', 'home', 'end', 'delete']},
+                               'text': {'type': 'string', 'minLength': 1, 'maxLength': 128,
+                                        'description': '仅 BMP 可打印字符，不含换行、控制字符或 emoji 等非 BMP 字符；不自动发送或按回车'},
+                               'verify_region': {'type': 'array', 'items': {'type': 'integer'}, 'minItems': 4, 'maxItems': 4},
                                'cx': {'type': 'integer'}, 'cy': {'type': 'integer'},
                                'end_cx': {'type': 'integer'}, 'end_cy': {'type': 'integer'},
                                'steps': {'type': 'integer', 'minimum': 2, 'maximum': 12},
@@ -490,7 +497,7 @@ TOOLS = {
                                'interval_ms': {'type': 'integer', 'minimum': 600, 'maximum': 1000, 'default': 600},
                                'delta': {'type': 'integer', 'minimum': -1200, 'maximum': 1200},
                                'command_id': {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,64}$'}},
-                              ['kind', 'cx', 'cy', 'command_id']), t_background_input),
+                              ['kind', 'command_id']), t_background_input),
     'background_stop': ('停止本 MCP 的后台代理并尝试向绑定窗口松开；不结束游戏。MCP 退出或目标退出也会回收代理。',
                         _obj({}), lambda a: _BACKGROUND.stop()),
     'game_inspect': ('只读检查指定游戏的后台接入条件和阻碍，不启动或输入；提供 destination 时附操作摘要供审阅。',

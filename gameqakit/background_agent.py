@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import ctypes as C
 from ctypes import wintypes as W
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ import time
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gameqakit import win32
-from gameqakit.background import perform_action
+from gameqakit.background import BACKEND_VERSION, perform_action, validate_region
 
 k, u = win32.kernel32, win32.user32
 a = C.WinDLL('advapi32', use_last_error=True)
@@ -71,6 +72,8 @@ _signature(a, 'ConvertStringSecurityDescriptorToSecurityDescriptorW',
 _signature(s, 'ShellExecuteExW', [C.POINTER(SHELLEXECUTEINFO)])
 _signature(u, 'IsWindow', [W.HWND])
 _signature(u, 'PostMessageW', [W.HWND, W.UINT, W.WPARAM, W.LPARAM])
+_signature(u, 'MapVirtualKeyW', [W.UINT, W.UINT], W.UINT)
+_signature(u, 'IsWindowUnicode', [W.HWND])
 _signature(u, 'ClientToScreen', [W.HWND, C.POINTER(W.POINT)])
 _signature(u, 'GetWindowDpiAwarenessContext', [W.HWND], W.HANDLE)
 _signature(u, 'SetThreadDpiAwarenessContext', [W.HANDLE], W.HANDLE)
@@ -164,9 +167,11 @@ def created(handle):
     return (values[0].dwHighDateTime << 32) | values[0].dwLowDateTime
 
 
-def check_window(hwnd, pid):
+def check_window(hwnd, pid, *, require_visible=True):
     if not u.IsWindow(hwnd) or win32.window_pid(hwnd) != pid:
         raise RuntimeError('窗口已关闭或 HWND/PID 身份不匹配')
+    if require_visible and not u.IsWindowVisible(hwnd):
+        raise RuntimeError('绑定目标窗口已隐藏，不恢复或自动切换到其他窗口')
     if u.IsIconic(hwnd):
         raise RuntimeError('窗口已最小化；后台工具不自动恢复或置前台')
     with window_coordinates(hwnd):
@@ -290,8 +295,11 @@ class Agent:
             self.close()
             raise
         self.held, self.point = False, (0, 0)
+        self.held_keys = set()
         self.last_action = 0
         self.cache = {}
+        self.maa_binding = None
+        self.maa_stop_file = None
         self.stop_event = threading.Event()
         self.deadline = time.monotonic() + 900
 
@@ -301,13 +309,14 @@ class Agent:
                 k.CloseHandle(handle)
         self.parent = self.target = self.self_process = None
 
-    def validate(self):
+    def validate(self, *, require_visible=True):
         if not alive(self.target) or created(self.target) != self.target_created:
             raise RuntimeError('绑定目标已退出，不跟随重启进程')
-        return check_window(self.hwnd, self.pid)
+        return check_window(self.hwnd, self.pid, require_visible=require_visible)
 
     def post(self, message, wparam, x, y):
-        self.validate()
+        # 隐藏后仍配对松开已按下的按钮，但不向隐藏目标发送新动作。
+        self.validate(require_visible=message != 0x202)
         self.point = (x, y)
         if message == 0x20A:
             point = W.POINT(x, y)
@@ -326,7 +335,73 @@ class Agent:
         if message in (0x201, 0x202):
             self.held = message == 0x201
 
+    def post_key(self, message, value):
+        self.validate(require_visible=message != 0x101)
+        lparam = 1
+        if message != 0x102:
+            scan = u.MapVirtualKeyW(value, 0) & 0xff
+            lparam |= scan << 16
+            if value in (35, 36, 37, 38, 39, 40, 46):
+                lparam |= 1 << 24
+            if message == 0x101:
+                lparam |= (1 << 30) | (1 << 31)
+        if not u.PostMessageW(self.hwnd, message, value, lparam):
+            raise fail()
+        if message == 0x100:
+            self.held_keys.add(value)
+        elif message == 0x101:
+            self.held_keys.discard(value)
+
+    def capture_png(self, region=None, *, retain_rejected=False):
+        width, height = self.validate()
+        if type(retain_rejected) is not bool:
+            raise ValueError('retain_rejected 必须为布尔值')
+        if region is not None:
+            region = validate_region(region, width, height)
+        try:
+            with window_coordinates(self.hwnd):
+                image = win32.grab_image(self.hwnd, **({'retain_rejected': True} if retain_rejected else {}))
+        except RuntimeError as error:
+            rejected = getattr(error, 'rejected_png', None)
+            if rejected is not None:
+                del error.rejected_png
+                if retain_rejected:
+                    try:
+                        if self.validate() != (width, height):
+                            raise RuntimeError('拒收帧取证前客户区尺寸变化')
+                        from PIL import Image
+                        with Image.open(io.BytesIO(rejected)) as original:
+                            if original.size != (width, height):
+                                raise RuntimeError('拒收帧尺寸与绑定客户区不符')
+                            if region is None:
+                                error.rejected_png = rejected
+                            else:
+                                x, y, w, h = region
+                                with original.crop((x, y, x + w, y + h)) as cropped:
+                                    stream = io.BytesIO()
+                                    cropped.save(stream, 'PNG')
+                                    error.rejected_png = stream.getvalue()
+                    except Exception as evidence_error:
+                        error.rejected_save_error = str(evidence_error)
+            raise
+        try:
+            if region is not None:
+                x, y, w, h = region
+                cropped = image.crop((x, y, x + w, y + h))
+                image.close()
+                image = cropped
+            stream = io.BytesIO()
+            image.save(stream, 'PNG')
+            return stream.getvalue(), list(image.size)
+        finally:
+            image.close()
+
     def release(self):
+        for key in tuple(getattr(self, 'held_keys', ())):
+            try:
+                self.post_key(0x101, key)
+            except (OSError, RuntimeError):
+                pass
         if self.held and u.IsWindow(self.hwnd) and win32.window_pid(self.hwnd) == self.pid:
             try:
                 self.post(0x202, 0, *self.point)
@@ -339,30 +414,116 @@ class Agent:
                 self.release()
                 os._exit(3)
 
+    def _maa_check(self):
+        width, height = self.validate()
+        binding = {'hwnd': self.hwnd, 'pid': self.pid, 'process_created': self.target_created,
+                   'exe_path': self.exe, 'size': [width, height]}
+        if self.maa_binding != binding:
+            raise RuntimeError('专用手势尚未启用或精确绑定已变化')
+        if self.stop_event.is_set() or not alive(self.parent) or self.maa_stop_file.exists():
+            raise RuntimeError('专用手势停止闸触发')
+        u.GetForegroundWindow.restype = W.HWND
+        if int(u.GetForegroundWindow() or 0) == self.hwnd:
+            raise RuntimeError('真实目标位于前台，拒绝后台手势')
+
+    def _maa_dispatch(self, request):
+        from gameqakit.background_gesture import validate_maa_gesture, perform_maa_gesture
+        self._maa_check()
+        action = validate_maa_gesture(request['action'], *self.maa_binding['size'])
+        ident = action['command_id']
+        if ident in self.cache:
+            original, result = self.cache[ident]
+            if original != action:
+                raise ValueError('同 command_id 不允许替换动作')
+            return result
+        if len(self.cache) >= 512:
+            raise RuntimeError('本代理已用满 512 个命令编号，请停止并创建新代理')
+        result = {'error': '手势未完成；同编号不重发', 'command_id': ident}
+        self.cache[ident] = (action, result)
+        positioner = None
+        try:
+            from contextlib import nullcontext
+            from gameqakit.background_gesture_position import WindowPositionGesture
+            position = getattr(self, 'maa_window_position', False)
+            positioner = WindowPositionGesture(self, self._maa_check) if position else None
+            with positioner if positioner is not None else nullcontext(self.post) as post:
+                result = {**perform_maa_gesture(action, *self.maa_binding['size'], post,
+                                               check=self._maa_check, wait=self.stop_event.wait,
+                                               release=positioner.release if positioner is not None else None),
+                          'hwnd': self.hwnd, 'pid': self.pid, 'command_id': ident,
+                          'backend': 'PostMessageWithWindowPos' if position else 'PostMessage',
+                          'backend_version': BACKEND_VERSION}
+        except Exception as error:
+            result = {'error': str(error), 'command_id': ident}
+        if positioner is not None:
+            # 退出定位上下文后才记录计数，包含失败路径的清理抬起；不是目标消费证明。
+            result['position_diagnostics'] = {'observations': [dict(row) for row in positioner.observations],
+                                              'posted_down': positioner.posted_down,
+                                              'posted_up': positioner.posted_up,
+                                              'delivery_observations': [dict(row) for row in positioner.delivery_observations]}
+        self.cache[ident] = (action, result)
+        return result
+
     def dispatch(self, request):
         self.deadline = time.monotonic() + 25
         try:
             op = request.get('op')
-            if op not in ('status', 'stop', 'capture', 'input') or set(request) != ({'op', 'action'} if op == 'input' else {'op'}):
+            allowed = ({'op', 'binding', 'stop_file', *({'window_position'} if 'window_position' in request else set())} if op == 'enable_maa_gestures' else
+                       {'op', 'action'} if op in ('input', 'maa_gesture') else
+                       {'op', *({'region'} if 'region' in request else set()),
+                        *({'retain_rejected'} if 'retain_rejected' in request else set())} if op == 'capture' else {'op'})
+            if op not in ('status', 'stop', 'capture', 'input', 'enable_maa_gestures', 'maa_gesture') or set(request) != allowed:
                 raise ValueError('代理不支持该操作或额外字段')
             if op == 'stop':
                 self.release()
                 self.stop_event.set()
-                return {'running': False, 'ready': False, 'release_posted': not self.held}
+                return {'running': False, 'ready': False, 'release_posted': not self.held and not self.held_keys}
             width, height = self.validate()
+            if op == 'enable_maa_gestures':
+                binding = {'hwnd': self.hwnd, 'pid': self.pid, 'process_created': self.target_created,
+                           'exe_path': self.exe, 'size': [width, height]}
+                stop_file = request['stop_file']
+                if request['binding'] != binding or not isinstance(stop_file, str):
+                    raise ValueError('专用手势启用必须匹配完整精确绑定')
+                path = Path(stop_file)
+                if not path.is_absolute() or path.name != 'MAA-STOP' or path.exists():
+                    raise ValueError('专用手势需要绝对 MAA-STOP 路径且停止闸未触发')
+                if self.maa_binding is not None:
+                    raise RuntimeError('专用会话不可重新配置，请停止后重新创建代理')
+                position = request.get('window_position', False)
+                if not isinstance(position, bool):
+                    raise ValueError('window_position 必须为布尔值')
+                self.maa_binding, self.maa_stop_file = binding, path
+                self.maa_window_position = position
+                return {'maa_gesture_enabled': True, 'binding': binding}
+            if op == 'maa_gesture':
+                return self._maa_dispatch(request)
             if op == 'status':
                 return {'running': True, 'ready': True, 'hwnd': self.hwnd, 'pid': self.pid,
                         'exe_path': self.exe, 'process_created': self.target_created, 'size': [width, height],
                         'agent_pid': os.getpid(), 'integrity_rids': self.integrity, 'held': self.held, 'capture_backend': 'PrintWindow',
-                        'input_backend': 'PostMessage', 'coordinate_space': 'target_client_pixels',
+                        'input_backend': 'PostMessage', 'backend_version': BACKEND_VERSION,
+                        'input_kinds': ['click', 'drag', 'wheel', 'key', 'text'],
+                        'coordinate_space': 'target_client_pixels',
                         'game_responded': None}
             if op == 'capture':
-                with window_coordinates(self.hwnd):
-                    image = win32.grab_image(self.hwnd)
-                stream = io.BytesIO()
-                image.save(stream, 'PNG')
-                return {'ok': True, 'hwnd': self.hwnd, 'pid': self.pid, 'size': list(image.size),
-                        'backend': 'PrintWindow', 'png': base64.b64encode(stream.getvalue()).decode('ascii')}
+                retain_rejected = request.get('retain_rejected', False)
+                if type(retain_rejected) is not bool:
+                    raise ValueError('retain_rejected 必须为布尔值')
+                try:
+                    data, size = self.capture_png(request.get('region'),
+                        **({'retain_rejected': True} if retain_rejected else {}))
+                except RuntimeError as error:
+                    result = {'error': str(error)}
+                    for field in ('capture_diagnostics', 'rejected_save_error'):
+                        if hasattr(error, field):
+                            result[field] = getattr(error, field)
+                    if retain_rejected and hasattr(error, 'rejected_png'):
+                        result['rejected_png'] = base64.b64encode(error.rejected_png).decode('ascii')
+                    return result
+                return {'ok': True, 'hwnd': self.hwnd, 'pid': self.pid, 'size': size,
+                        'region': request.get('region'), 'backend': 'PrintWindow',
+                        'png': base64.b64encode(data).decode('ascii')}
             action = request['action']
             from gameqakit.background import validate_action
             action = validate_action(action, width, height)
@@ -377,12 +538,32 @@ class Agent:
                 return result
             if len(self.cache) >= 512:
                 raise RuntimeError('本代理已用满 512 个命令编号，请停止并创建新代理')
+            if action['kind'] == 'text' and not u.IsWindowUnicode(self.hwnd):
+                raise ValueError('文本消息仅支持 Unicode 窗口，不猜测 ANSI 编码')
             result = {'error': '输入未完成；同编号不重发，请先核对画面'}
             self.cache[ident] = (action, result)
             time.sleep(max(0, self.last_action + action['interval_ms'] / 1000 - time.monotonic()))
             try:
-                result = {**perform_action(action, width, height, self.post), 'hwnd': self.hwnd,
-                          'pid': self.pid, 'command_id': ident}
+                region = action.get('verify_region')
+                before = self.capture_png(region)[0] if region is not None else None
+                result = {**perform_action(action, width, height, self.post, post_key=self.post_key),
+                          'hwnd': self.hwnd, 'pid': self.pid, 'command_id': ident,
+                          'backend_version': BACKEND_VERSION,
+                          'verification': {'status': 'not_requested'}}
+                if region is not None:
+                    try:
+                        time.sleep(action['interval_ms'] / 1000)
+                        after, size = self.capture_png(region)
+                        result['verification'] = {
+                            'status': 'changed' if before != after else 'unchanged',
+                            'region': region, 'size': size,
+                            'before_sha256': hashlib.sha256(before).hexdigest(),
+                            'after_sha256': hashlib.sha256(after).hexdigest(),
+                            'application_response_confirmed': False}
+                    except Exception as error:
+                        # 动作已投递，观察失败也必须缓存回执，禁止因此重放输入。
+                        result['verification'] = {'status': 'capture_failed', 'error': str(error),
+                                                  'application_response_confirmed': False}
             except Exception as error:
                 result = {'error': str(error), 'command_id': ident}
             finally:
@@ -433,7 +614,7 @@ class Agent:
 
 def main():
     if sys.stderr is not None:
-        # 冻结进程可能沿用系统代码页，父进程的诊断通道固定按 UTF-8 读取。
+        # The parent decodes diagnostics as UTF-8 even for frozen processes.
         sys.stderr.reconfigure(encoding='utf-8', errors='backslashreplace')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pipe', required=True)

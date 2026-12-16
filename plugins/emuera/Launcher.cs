@@ -78,6 +78,9 @@ namespace GameQa.Emuera
             }
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool MoveFileEx(string existing, string destination, uint flags);
+
         internal static void Publish(string name, object value)
         {
             string path = Path.Combine(DirectoryPath, name + ".json"), temp = path + ".part";
@@ -85,14 +88,12 @@ namespace GameQa.Emuera
             var elapsed = Stopwatch.StartNew();
             for (;;)
             {
-                try
-                {
-                    if (File.Exists(path)) File.Replace(temp, path, null);
-                    else File.Move(temp, path);
-                    return;
-                }
-                catch (IOException) { if (elapsed.ElapsedMilliseconds >= 100) throw; }
-                catch (UnauthorizedAccessException) { if (elapsed.ElapsedMilliseconds >= 100) throw; }
+                // 同目录单次重命名，避免 ReplaceFile 暂时将旧快照移到 ~RF 临时文件。
+                const uint MOVEFILE_REPLACE_EXISTING = 1;
+                if (MoveFileEx(temp, path, MOVEFILE_REPLACE_EXISTING)) return;
+                int error = Marshal.GetLastWin32Error();
+                if ((error != 5 && error != 32 && error != 33) || elapsed.ElapsedMilliseconds >= 100)
+                    throw new IOException("Cannot publish observer snapshot", new Win32Exception(error));
                 Thread.Sleep(5);
             }
         }

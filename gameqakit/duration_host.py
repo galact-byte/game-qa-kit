@@ -53,7 +53,13 @@ def publish(path, value):
         deadline = time.monotonic() + .1
         while True:
             try:
-                replace_file(temporary, path)
+                try:
+                    os.replace(temporary, path)
+                except PermissionError:
+                    # Windows 上仅在旧快照仍被读者持有时才需要兼容共享替换。
+                    if os.name != 'nt':
+                        raise
+                    replace_file(temporary, path)
                 return
             except OSError as error:
                 # 1175 保留新旧文件原名，可在既有窗口内重试；1176/1177 不保证这一点。

@@ -57,7 +57,9 @@ class _Pipe:
     def __init__(self, timeout, command=None):
         self.timeout = timeout
         self.process = subprocess.Popen(command or helper_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=None if os.environ.get('GAMEQAKIT_NATIVE_DIAGNOSTICS') == '1' else subprocess.DEVNULL, bufsize=0)
+                                        stderr=None if os.environ.get('GAMEQAKIT_NATIVE_DIAGNOSTICS') == '1' else subprocess.DEVNULL, bufsize=0,
+                                        # Windows 上的管道夹具也必须保持无控制台，避免独立桌面启动阻塞。
+                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         self.expired = False
 
     def _exact(self, size):

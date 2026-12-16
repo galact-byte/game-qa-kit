@@ -197,7 +197,8 @@ namespace GameQaKit.Unity
                 catch(IOException error)
                 {
                     int code=System.Runtime.InteropServices.Marshal.GetHRForException(error)&0xffff;
-                    if(Environment.OSVersion.Platform!=PlatformID.Win32NT || (code!=5 && code!=32 && code!=33) || attempt>=7) throw;
+                    // ReplaceFile can report a transient delete-sharing conflict as ERROR_UNABLE_TO_REMOVE_REPLACED.
+                    if(Environment.OSVersion.Platform!=PlatformID.Win32NT || (code!=5 && code!=32 && code!=33 && code!=1175) || attempt>=7) throw;
                     System.Threading.Thread.Sleep(1);
                 }
             }

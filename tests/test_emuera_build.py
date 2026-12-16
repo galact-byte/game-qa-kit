@@ -1,6 +1,7 @@
 """真实编译长输出路径；编译失败不得改变既有输出或泄漏临时文件。"""
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -11,6 +12,35 @@ from plugins.emuera.build import build, compiler_path
 @unittest.skipUnless(os.name == 'nt' and compiler_path().is_file(),
                      'Requires local Windows .NET Framework compiler')
 class EmueraBuildTests(unittest.TestCase):
+    def test_observer_publication_keeps_previous_snapshot_during_contention(self):
+        launcher = Path(__file__).resolve().parents[1] / 'plugins/emuera/Launcher.cs'
+        code = launcher.read_text(encoding='utf-8-sig')
+        # ReplaceFile 可能在旧文件已改名、新文件尚未就位时阻塞。
+        self.assertNotIn('File.Replace(', code.split('internal static void Publish(', 1)[1].split('class Observer', 1)[0])
+        probe = '''static int Main()
+        {
+            try {
+                DirectoryPath = Environment.CurrentDirectory;
+                Publish("observer", 1);
+                using (File.Open("observer.json", FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                    try { Publish("observer", 2); return 1; }
+                    catch (IOException) { }
+                    if (File.ReadAllText("observer.json") != "1") return 2;
+                }
+                Publish("observer", 3);
+                return File.ReadAllText("observer.json") == "3" ? 0 : 3;
+            } catch (Exception) { return 4; }
+        }
+        static int OriginalMain()'''
+        with tempfile.TemporaryDirectory(prefix='gameqa-observer-') as directory:
+            root = Path(directory)
+            source = root / 'Probe.cs'
+            source.write_text(code.replace('static int Main()', probe, 1), encoding='utf-8')
+            exe = build(root / 'Probe.exe', source=source)
+            subprocess.run([str(exe)], cwd=root, timeout=5, check=True,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(list(root.glob('observer.json*')), [root / 'observer.json'])
+
     def test_long_output_path_compiles_without_compiler_temporary_path_failure(self):
         with tempfile.TemporaryDirectory(prefix='gameqa-emuera-path-') as directory:
             root = Path(directory)

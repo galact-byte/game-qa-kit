@@ -17,6 +17,14 @@ class ApplicationTests(unittest.TestCase):
             run.assert_called_once_with('gameqakit.game_worker', run_name='__main__', alter_sys=True)
             self.assertEqual(sys.argv, original)
 
+    def test_background_agent_module_reaches_its_argument_parser(self):
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit) as caught:
+            self.app().main(['-m', 'gameqakit.background_agent', '--help'])
+        self.assertEqual(caught.exception.code, 0)
+        self.assertIn('--parent', output.getvalue())
+
     def test_unapproved_module_and_bad_arguments_are_rejected(self):
         with mock.patch('runpy.run_module') as run:
             with self.assertRaises(ValueError):

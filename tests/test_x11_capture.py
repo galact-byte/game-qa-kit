@@ -97,6 +97,25 @@ assert p.window_backend.__name__ == 'gameqakit.x11_capture'
         result = subprocess.run([sys.executable, '-X', 'utf8', '-B', '-c', script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(os.name == 'nt', '需要 Windows 控制台进程验证')
+    def test_helper_does_not_allocate_a_console(self):
+        from gameqakit.macos_capture import _Pipe
+        script = '''import ctypes, json, struct, sys
+sys.stdin.buffer.readline()
+row = {'version': 1, 'ok': True, 'payload_bytes': 0,
+       'console': bool(ctypes.windll.kernel32.GetConsoleWindow())}
+data = json.dumps(row).encode('utf-8')
+sys.stdout.buffer.write(struct.pack('>I', len(data)) + data)
+sys.stdout.buffer.flush()
+'''
+        pipe = _Pipe(.4, [sys.executable, '-X', 'utf8', '-B', '-c', script])
+        try:
+            row, payload = pipe.request({'op': 'probe'})
+            self.assertFalse(row['console'])
+            self.assertEqual(payload, b'')
+        finally:
+            pipe.close()
+
     def test_native_protocol_timeout_cancel_and_identity_change(self):
         helper = Path(__file__).parent / 'fixtures/x11_capture_helper.py'
         for scenario in ('normal', 'changed', 'hang', 'oversize', 'bad_png'):

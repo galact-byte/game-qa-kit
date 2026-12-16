@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import time
+from time import sleep
 import uuid
 
 from gameqakit.admission import no_links, revalidate_plan
@@ -43,21 +44,38 @@ class _UnitySession:
         target.mkdir(exist_ok=True)
         self.link.parent.mkdir(parents=True, exist_ok=True)
         # Unity 使用系统 LocalLow；只有本次随机产品标识联接到 QA 根，游戏数据留在会话内。
-        # CreateJunction may leave an empty directory after a transient sharing violation.
-        for attempt in range(3):
+        parent_identity = self.link.parent.stat()
+        target_identity = target.stat()
+        def validate_paths():
             no_links(self.link)
+            no_links(target)
+            if (not os.path.samestat(self.link.parent.stat(), parent_identity)
+                    or not os.path.samestat(target.stat(), target_identity)):
+                raise RuntimeError('private_identity_changed')
+        empty_failures = 0
+        for attempt in range(5):
+            validate_paths()
+            if self.link.exists():
+                raise RuntimeError('private_identity_exists')
             try:
                 _winapi.CreateJunction(str(target), str(self.link))
                 break
-            except OSError as error:
-                if getattr(error, 'winerror', None) != 32:
+            except OSError as exc:
+                if getattr(exc, 'winerror', None) != 32:
                     raise
-                no_links(self.link)
+                validate_paths()
                 if self.link.exists():
-                    self.link.rmdir()
-                if attempt == 2:
+                    # 只移除本次原生调用遗留的空目录；非空、重解析或身份改变均停止。
+                    try:
+                        self.link.rmdir()
+                    except OSError:
+                        raise exc
+                    empty_failures += 1
+                    if empty_failures == 3:
+                        raise
+                if attempt == 4:
                     raise
-                time.sleep(.05)
+                sleep(.05)
         self.link_created = True
         if not self.link.is_junction() or self.link.resolve() != target.resolve():
             raise RuntimeError('private_persistent_redirect_failed')
