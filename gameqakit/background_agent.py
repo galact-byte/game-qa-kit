@@ -19,6 +19,21 @@ import time
 
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pipe', required=True)
+    parser.add_argument('--hwnd', type=int, required=True)
+    parser.add_argument('--pid', type=int, required=True)
+    parser.add_argument('--parent', type=int, required=True)
+    return parser.parse_args()
+
+
+# 公开入口在所有平台均可查看帮助，实际代理仅支持 Windows。
+if __name__ == '__main__':
+    cli_args = parse_args()
+    if sys.platform != 'win32':
+        raise SystemExit('后台代理仅支持 Windows')
+
 from gameqakit import win32
 from gameqakit.background import BACKEND_VERSION, perform_action, validate_region
 
@@ -612,16 +627,12 @@ class Agent:
             self.close()
 
 
-def main():
+def main(args=None):
     if sys.stderr is not None:
         # The parent decodes diagnostics as UTF-8 even for frozen processes.
         sys.stderr.reconfigure(encoding='utf-8', errors='backslashreplace')
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--pipe', required=True)
-    parser.add_argument('--hwnd', type=int, required=True)
-    parser.add_argument('--pid', type=int, required=True)
-    parser.add_argument('--parent', type=int, required=True)
-    args = parser.parse_args()
+    if args is None:
+        args = parse_args()
     import re
     if not re.fullmatch(r'\\\\\.\\pipe\\gameqa-bg-[a-f0-9]{32}', args.pipe):
         raise ValueError('管道名称无效')
@@ -629,4 +640,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main(cli_args)
