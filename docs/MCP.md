@@ -20,6 +20,31 @@
 
 如需固定使用某个已有游戏配置，可在服务条目下增加 `"env": {"GAMEQAKIT_PROFILE": "your-profile"}`，将 `your-profile` 改为实际配置名。
 
+## npm 启动器
+
+以下命令适用于已发布到 npm 的版本。需要 Node.js 22 或更新版本以及系统 tar。首次 npm 发布前请用便携包。
+
+```sh
+npm install -g @galact-byte/game-qa-kit
+gameqa install
+```
+
+第二条命令从 GitHub Release 下载同版本程序，校验后输出缓存路径。预先运行可避免客户端等待下载而超时。然后在客户端配置：
+
+```json
+{
+  "mcpServers": {
+    "gameqa": { "command": "gameqa", "args": ["--mcp"] }
+  }
+}
+```
+
+Windows 客户端如果不支持 `.cmd`，可将 `command` 改为 `node`，把 `npm root -g` 输出目录下 `@galact-byte/game-qa-kit/cli.mjs` 的绝对路径放在 `args` 的第一项，后接 `--mcp`。不全局安装也可使用 `npx -y @galact-byte/game-qa-kit@版本号 --mcp`，将版本号换成实际 npm 版本，不带 `v`。
+
+如果终端已配置 `HTTPS_PROXY` 而下载仍然超时，可使用支持环境代理的 Node.js 版本（例如 24.5 以上的 24.x）在当前终端设置 `NODE_USE_ENV_PROXY=1` 后重新执行 `gameqa install`。该设置只在下载时需要。
+
+`GAMEQA_CACHE_DIR` 可指定绝对缓存路径，终端和客户端须保持一致。详见[升级与卸载](../tools/npm/README.md)。
+
 ## 源码方式
 
 已安装项目依赖时，可以执行 `python -m gameqakit.mcp_server`。客户端配置示例：

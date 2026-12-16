@@ -29,6 +29,12 @@ python tools/build_windows.py --version v0.2.1 --output E:/DevData/gameqa-releas
 
 输出目录必须不存在，防止覆盖旧发布和证据。脚本为本次构建单独设置 PyInstaller 缓存，不移动全局缓存。构建后在自有 Win32 Desktop＋Job 中启动真实 EXE，检查插件资源、冻结子进程、MCP 握手／工具列表、Qt 窗口和截图；自检失败不打 ZIP。此自检不启动游戏或发送输入，不代替各引擎的真实游戏验收。
 
+## npm 启动器发布
+
+`windows-release.yml` 的 `publish_npm` 默认为 `false`。启用前先确认作用域的发布权限，并在 npm 为 `@galact-byte/game-qa-kit` 配置 GitHub Actions 可信发布者：`galact-byte/game-qa-kit`、`windows-release.yml`。若首次注册需要手动发布，先用正式 Release 的清单执行 `node tools/npm/prepare.mjs vX.Y.Z SHA256SUMS.txt npm-stage`，再用 `npm pack ./npm-stage --ignore-scripts` 打包。核对包内容、版本、五项摘要并获发布授权后，由维护者用 `npm publish ./包文件.tgz --access public --ignore-scripts` 首发；预发布另加 `--tag next`。不得使用本地候选的摘要替代正式清单。
+
+后续正式发布命令增加 `-f publish_npm=true`。工作流先离线试装启动器，再创建 GitHub Release，最后用独立作业发布已核验的同一份 tgz。稳定版使用 `latest`，预发布使用 `next`。若只有 npm 作业失败，先核对 Release 与 npm 的版本、摘要，再重跑失败作业，勿重建或覆盖 Release。已存在的 npm 版本只核对完整性；内容不符须停止并排查，不能覆盖。
+
 ## 远端发布
 
 工作流：`.github/workflows/windows-release.yml`，仅 `workflow_dispatch` 手动触发，不在普通 push 上自动发版。

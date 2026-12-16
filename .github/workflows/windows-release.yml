@@ -8,6 +8,10 @@ on:
         required: true
         default: v0.2.1
         type: string
+      publish_npm:
+        description: '在 GitHub Release 成功后发布对应 npm 启动器'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,7 +88,9 @@ jobs:
   publish:
     needs: [build, native]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    outputs:
+      npm_sha: ${{ steps.pack.outputs.sha }}
     permissions:
       contents: write
     env:
@@ -102,6 +108,32 @@ jobs:
         run: >-
           python3 -B tools/assemble_release.py --downloads native-artifacts
           --output release-assets --version "$RELEASE_VERSION"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: inputs.publish_npm
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify and pack npm launcher
+        if: inputs.publish_npm
+        id: pack
+        env:
+          GH_TOKEN: ''
+        run: |
+          set -euo pipefail
+          node --test tests/npm_launcher.test.mjs
+          node tools/npm/prepare.mjs "$RELEASE_VERSION" release-assets/SHA256SUMS.txt npm-stage
+          npm pack ./npm-stage --ignore-scripts
+          mv galact-byte-game-qa-kit-*.tgz launcher.tgz
+          npm install --offline --ignore-scripts --no-audit --no-fund --prefix npm-check ./launcher.tgz
+          test "$(npm-check/node_modules/.bin/gameqa --version)" = "${RELEASE_VERSION#v}"
+          npm publish ./launcher.tgz --dry-run --access public --ignore-scripts --no-provenance --tag preview
+          echo "sha=$(sha256sum launcher.tgz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish_npm
+        with:
+          name: npm-launcher
+          path: launcher.tgz
+          if-no-files-found: error
       - name: Publish immutable version with authored notes
         shell: bash
         run: |
@@ -124,4 +156,44 @@ jobs:
           flags=()
           if [[ "$RELEASE_VERSION" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$RELEASE_VERSION" release-assets/*.zip release-assets/*.tar.gz release-assets/SHA256SUMS.txt \
-            --verify-tag --title "$RELEASE_VERSION · 桌面版" --notes-file "$notes" "${flags[@]}"
+            --verify-tag --title "$RELEASE_VERSION · 桌面版" --notes-file "$notes"
+
+  publish-npm:
+    if: inputs.publish_npm
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-launcher
+      - name: Publish verified launcher and check registry integrity
+        env:
+          EXPECTED: ${{ needs.publish.outputs.npm_sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(sha256sum launcher.tgz | cut -d' ' -f1)" = "$EXPECTED"
+          tag=latest
+          if [[ "$VERSION" == *-* ]]; then tag=next; fi
+          package="@galact-byte/game-qa-kit@${VERSION#v}"
+          integrity="sha512-$(openssl dgst -sha512 -binary launcher.tgz | openssl base64 -A)"
+          status=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@galact-byte%2Fgame-qa-kit/${VERSION#v}")
+          case "$status" in
+            404) npm publish ./launcher.tgz --access public --provenance --ignore-scripts --tag "$tag" ;;
+            200) echo 'Version exists, verifying published bytes' ;;
+            *) echo "npm registry returned $status" >&2; exit 1 ;;
+          esac
+          for delay in 0 5 15 30; do
+            sleep "$delay"
+            if [[ "$(npm view "$package" dist.integrity --prefer-online)" == "$integrity" ]]; then exit 0; fi
+          done
+          echo 'npm registry integrity mismatch or package unavailable' >&2
+          exit 1 "${flags[@]}"
