@@ -22,7 +22,7 @@
 
 ## npm 启动器
 
-以下命令适用于已发布到 npm 的版本。需要 Node.js 22 或更新版本以及系统 tar。首次 npm 发布前请用便携包。
+[npm 启动器](https://www.npmjs.com/package/@galact-byte/game-qa-kit) 需要 Node.js 22 或更高版本和系统 `tar`。如果不使用 Node.js，可直接使用便携包。
 
 ```sh
 npm install -g @galact-byte/game-qa-kit

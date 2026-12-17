@@ -4,7 +4,7 @@
 
 游戏截图、疑点标记与 AI 测试工具
 
-[**下载程序**](https://github.com/galact-byte/game-qa-kit/releases/latest) · [MCP 接入指南](docs/MCP.md) · [支持哪些游戏](docs/ENGINE-COVERAGE.md)
+[**下载程序**](https://github.com/galact-byte/game-qa-kit/releases/latest) · [通过 npm 安装](#通过-npm-安装) · [MCP 接入指南](docs/MCP.md) · [支持哪些游戏](docs/ENGINE-COVERAGE.md)
 
 </div>
 
@@ -43,9 +43,20 @@ macOS 14 及更新版本的 Apple Silicon 窗口采集仍为实验功能，支�
 
 macOS 包采用临时签名，尚未获得开发者签名或公证。Linux x64 要求 glibc 2.35 或更新版本，arm64 要求 glibc 2.39 或更新版本；较旧系统、Wayland 和日常桌面使用尚未验证。下载、数据目录和兼容范围见[跨平台说明](docs/UNIVERSAL-BUILD.md)。
 
+## 通过 npm 安装
+
+已有 Node.js 22 或更高版本和系统 `tar` 的用户，也可以用 [npm 启动器](https://www.npmjs.com/package/@galact-byte/game-qa-kit) 管理版本。
+
+```sh
+npm install -g @galact-byte/game-qa-kit
+gameqa install
+```
+
+`gameqa install` 从 GitHub Releases 下载与启动器版本一致的程序，核对 SHA-256 后缓存。之后运行 `gameqa` 打开主界面，或用 `gameqa --mcp` 启动 MCP 服务。
+
 ## 让 AI 调用
 
-想用命令行管理版本？[npm 启动器说明](docs/MCP.md#npm-启动器)介绍了如何提前下载程序并配置 `gameqa --mcp`。首次 npm 发布前，请使用下方的便携包。
+不想全局安装时，可以直接运行 `npx -y @galact-byte/game-qa-kit@0.5.3 --mcp`。首次启动需要下载程序，建议先在终端把 `--mcp` 换成 `install` 运行一次，避免客户端连接超时。详见 [npm 接入配置](docs/MCP.md#npm-启动器)。
 
 便携包内有两个入口：
 
