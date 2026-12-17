@@ -50,3 +50,6 @@ GEMINI.md
 /.trellis/.developer
 /.trellis/.runtime/
 /.trellis/.backup-*/
+# 公开仓库仅共享工作流和规范，任务证据与个人日志保留在本地。
+/.trellis/tasks/
+/.trellis/workspace/
