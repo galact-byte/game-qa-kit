@@ -23,6 +23,10 @@ node --test tests/rpgmaker_bridge.test.js
 
 跨模块回归入口是 `python -W error::ResourceWarning -m unittest discover -s tests -v`。先核对平台依赖和运行范围；跳过项、模拟结果、单个样本和真实平台验收分开报告。`docs/ENGINE-COVERAGE.md` 中的支持范围要与实测版本、样本和操作一致。
 
+## npm 离线复用
+
+运行 `node --test tests/npm_launcher.test.mjs`。隔离用户目录，带 `GAMEQA_CACHE_DIR` 执行 `install`，随后移除该变量并拦截 `fetch`，用 `--mcp` 验证 `initialize` 与 `tools/list`。显式指定另一空目录并设置 `GAMEQA_OFFLINE=1` 时必须失败、标准输出为空且无下载；登记入口指纹变化时拒绝启动。旧缓存登记是用户信任现有文件，不等同于验证原始发布包。
+
 ## 便携包与发布
 
 修改启动路径或子进程时核对 `gameqakit/application.py` 的 `main` 和 `docs/PACKAGING.md`。源码启动成功不证明冻结程序能启动工作进程。打包验证应覆盖实际产物、资源路径和退出清理。

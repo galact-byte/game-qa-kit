@@ -56,7 +56,7 @@ gameqa install
 
 ## 让 AI 调用
 
-不想全局安装时，可以直接运行 `npx -y @galact-byte/game-qa-kit@0.5.3 --mcp`。首次启动需要下载程序，建议先在终端把 `--mcp` 换成 `install` 运行一次，避免客户端连接超时。详见 [npm 接入配置](docs/MCP.md#npm-启动器)。
+不想全局安装时，可以直接运行 `npx -y @galact-byte/game-qa-kit@0.5.4 --mcp`。首次启动需要下载程序，建议先在终端把 `--mcp` 换成 `install` 运行一次，避免客户端连接超时。详见 [npm 接入配置](docs/MCP.md#npm-启动器)。
 
 便携包内有两个入口：
 

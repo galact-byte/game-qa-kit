@@ -43,7 +43,7 @@ Windows 客户端如果不支持 `.cmd`，可将 `command` 改为 `node`，把 `
 
 如果终端已配置 `HTTPS_PROXY` 而下载仍然超时，可使用支持环境代理的 Node.js 版本（例如 24.5 以上的 24.x）在当前终端设置 `NODE_USE_ENV_PROXY=1` 后重新执行 `gameqa install`。该设置只在下载时需要。
 
-`GAMEQA_CACHE_DIR` 可指定绝对缓存路径，终端和客户端须保持一致。详见[升级与卸载](../tools/npm/README.md)。
+`GAMEQA_CACHE_DIR` 可指定绝对缓存路径。部分客户端会用项目的 `env` 覆盖全局 `env`，请在项目配置中保留需要的变量。使用支持离线登记的启动器时，在原缓存环境执行一次 `gameqa install`，之后未指定目录的客户端也能找到已登记的同版程序。设置 `GAMEQA_OFFLINE=1` 禁止下载，或用 `GAMEQA_EXECUTABLE` 指定可信程序的绝对路径（Windows MCP 使用 `GameQA-MCP.exe`）。详见[旧缓存登记与离线启动](../tools/npm/README.md#复用本地程序)。
 
 ## 源码方式
 
