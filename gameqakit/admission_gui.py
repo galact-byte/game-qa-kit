@@ -5,14 +5,15 @@ from datetime import datetime
 import os
 from pathlib import Path
 import threading
+import time
 import uuid
 
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QPixmap
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel,
                              QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout)
 
-from . import admission
+from . import admission, theme
 from .game_session import Binding, Manager
 from .route_report import latest_report
 
@@ -40,13 +41,20 @@ class AdmissionDialog(QDialog):
         self.started = False
         self.request = uuid.uuid4().hex
         self.last_state = self.last_image = None
+        self._report_cache_key = None
+        self._report_cache_path = None
+        self._report_cache_at = 0.0
         self.sig = _Signals(self)
         self.sig.result.connect(self._result)
         self.setWindowTitle('AI 后台接入')
-        self.resize(760, 736)
+        self.resize(780, 740)
+        self.setStyleSheet(theme.build_qss())
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(12)
-        hint = QLabel('选择游戏与 QA 数据目录，先检查本次操作范围，再确认启动。游戏初始只暂停就绪。')
+        title = QLabel('AI 后台接入', objectName='dialogTitle')
+        layout.addWidget(title)
+        hint = QLabel('选择游戏与 QA 数据目录，先检查本次操作范围，再确认启动。游戏初始只暂停就绪。', objectName='hint')
         hint.setWordWrap(True)
         layout.addWidget(hint)
         form = QFormLayout()
@@ -96,12 +104,14 @@ class AdmissionDialog(QDialog):
         buttons = QGridLayout()
         self.check = QPushButton('只读检查')
         self.start = QPushButton('确认并启动')
+        self.start.setObjectName('primary')
         self.stop = QPushButton('结束会话')
+        self.stop.setObjectName('danger')
         self.pause = QPushButton('暂停输入')
         self.disconnect = QPushButton('断开连接')
         finish = QPushButton('关闭')
         for index, button in enumerate((self.check, self.start, self.stop, self.pause, self.disconnect, finish)):
-            button.setMinimumHeight(44)
+            button.setMinimumHeight(40)
             buttons.addWidget(button, index // 3, index % 3)
         self.check.clicked.connect(self._check)
         self.start.clicked.connect(self._start)
@@ -129,9 +139,8 @@ class AdmissionDialog(QDialog):
         self.detail.setReadOnly(True)
         self.detail.setAccessibleName('接入检查与操作记录')
         layout.addWidget(self.detail, 1)
-        self.preview = QLabel('就绪后显示游戏首图')
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumHeight(180)
+        self.preview = theme.ScalableImageView('就绪后显示游戏首图', dark_stage=True)
+        self.preview.setMinimumHeight(190)
         self.preview.setAccessibleName('游戏首图预览')
         layout.addWidget(self.preview, 1)
         if self.preference_error:
@@ -171,7 +180,17 @@ class AdmissionDialog(QDialog):
             self.state.setText('无法打开测试结果，请用浏览器打开下方报告路径。')
             self.detail.appendPlainText(str(path))
 
-    def _controls(self):
+    def _cached_latest_report(self, *, force: bool = True):
+        session = self._report_session()
+        now = time.monotonic()
+        if not force and session == self._report_cache_key and (now - self._report_cache_at) < 2.5:
+            return self._report_cache_path
+        self._report_cache_key = session
+        self._report_cache_path = latest_report(session)
+        self._report_cache_at = now
+        return self._report_cache_path
+
+    def _controls(self, *, scan_report: bool = True):
         available = not self.busy and not self.closing
         editable = available and self.directory is None and not self.connected_external
         for field in (self.source, self.qa_root, self.artifacts, self.checkpoint, *self.path_buttons):
@@ -186,7 +205,7 @@ class AdmissionDialog(QDialog):
         self.open_bridge.setEnabled(editable)
         self.pause.setEnabled(available and self.connected_external)
         self.disconnect.setEnabled(available and self.connected_external)
-        self.open_report.setEnabled(available and latest_report(self._report_session()) is not None)
+        self.open_report.setEnabled(available and self._cached_latest_report(force=scan_report) is not None)
 
     def _run(self, operation, action):
         self.busy = True
@@ -305,8 +324,7 @@ class AdmissionDialog(QDialog):
             self._display_external(result)
         elif operation == 'disconnect':
             self.connected_external = False
-            self.last_image = None
-            self.preview.setText('已断开；原会话仍由创建者管理')
+            self._clear_preview('已断开；原会话仍由创建者管理')
             self.state.setText('已确认松键或目标退出，连接已断开。')
         elif operation == 'pause':
             self.state.setText('已请求暂停输入；等待目标确认松键。')
@@ -326,7 +344,7 @@ class AdmissionDialog(QDialog):
     def _poll(self):
         if self.busy or self.closing:
             return
-        self._controls()
+        self._controls(scan_report=False)
         if self.connected_external:
             try:
                 self._display_external(self.binding.status())
@@ -339,7 +357,7 @@ class AdmissionDialog(QDialog):
         try:
             result = self.manager.status(self.directory)
             self._display(result)
-            self._controls()
+            self._controls(scan_report=False)
             if result['state'] == 'prepared' and not self.started:
                 self.started = True
                 self._run('start', lambda: self.manager.start(self.directory, request_id=self.request + '-start',
@@ -356,11 +374,11 @@ class AdmissionDialog(QDialog):
             label = '暂停且已松键' if result.get('paused') and result.get('held') == [] else '输入可能仍在执行'
             self.state.setText('外部管理：' + label + '；此连接仅查询与暂停，结束请回到创建者。')
             self._display_observation(result.get('directory'), result)
-        self._controls()
+        self._controls(scan_report=False)
 
     def _clear_preview(self, message):
         self.last_image = None
-        self.preview.setText(message)
+        self.preview.clear_image(message)
 
     def _display_observation(self, directory, state):
         if directory:
@@ -400,13 +418,10 @@ class AdmissionDialog(QDialog):
             self._show_image(image)
 
     def _show_image(self, image, *, token=None):
-        pixmap = QPixmap()
-        pixmap.loadFromData(Path(image).read_bytes())
-        if not pixmap.isNull():
-            self.preview.setPixmap(pixmap.scaled(self.preview.width(), self.preview.height(),
-                Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        raw = Path(image).read_bytes()
+        if self.preview.set_pixmap_from_bytes(raw):
             self.last_image = image if token is None else token
-        self._controls()
+        self._controls(scan_report=False)
 
     def reject(self):
         self.close()

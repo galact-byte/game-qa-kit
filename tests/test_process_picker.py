@@ -115,6 +115,34 @@ class ProcessPickerTests(unittest.TestCase):
         self.assertIsNone(p.exe_path)
         self.assertIsNone(p.target_pid)
 
+    def test_exe_auto_profile_naming_dedup_and_delete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pdir = root / "profiles"
+            g1 = root / "AlphaQuest" / "Game.exe"
+            g2 = root / "Copy" / "AlphaQuest" / "Game.exe"
+            g1.parent.mkdir(parents=True)
+            g2.parent.mkdir(parents=True)
+            g1.write_bytes(b"MZ")
+            g2.write_bytes(b"MZ")
+            with mock.patch.object(profile, "_PROFILES_DIR", pdir):
+                first, created1 = profile.create_or_load_from_exe(g1)
+                again, created_again = profile.create_or_load_from_exe(g1)
+                second, created2 = profile.create_or_load_from_exe(g2)
+                self.assertTrue(created1)
+                self.assertFalse(created_again)
+                self.assertEqual(first.name, "AlphaQuest")
+                self.assertEqual(again.name, "AlphaQuest")
+                self.assertTrue(created2)
+                self.assertEqual(second.name, "AlphaQuest-2")
+                self.assertEqual(profile.load_last_profile_name(), "AlphaQuest-2")
+                # .last_profile 隐藏文件不应出现在 list_profiles 中
+                self.assertEqual(set(profile.list_profiles()), {"AlphaQuest", "AlphaQuest-2"})
+                self.assertEqual(len(profile.list_profiles()), 2)
+                self.assertTrue(profile.delete_profile("AlphaQuest-2"))
+                self.assertIsNone(profile.load_last_profile_name())
+                self.assertEqual(profile.list_profiles(), ["AlphaQuest"])
+
 
 class ProcessListTests(unittest.TestCase):
     def test_minimized_game_stays_selectable_without_restoring_it(self):

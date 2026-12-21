@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFileDia
                             QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QTabWidget,
                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import admission, route_suite
+from . import admission, route_suite, theme
 from .suite_report import label
 from .suite_run import FINAL, SuiteRun, make_plan, read_report
 
@@ -57,21 +57,17 @@ class SuiteDialog(QDialog):
         self.setWindowTitle('多路线回归')
         self.resize(1120, 840)
         self.setMinimumSize(640, 560)
-        from .gui import QSS
-        self.setStyleSheet(QSS + '''
-QDialog{background:#ffffff}QPushButton{min-height:32px;padding:6px 12px;border:1px solid #dfe3e8;border-radius:8px;background:#ffffff}
-QPushButton:hover{border-color:#2f6bff;background:#f0f4ff}QPushButton:focus{border:2px solid #2f6bff}
-QPushButton:disabled,QLineEdit:disabled,QComboBox:disabled{color:#737c86;background:#f1f3f5;border-color:#dfe3e8}
-QPushButton#primary{background:#2f6bff;color:white}QPushButton#primary:disabled{background:#e1e6ef;color:#697380}
-QLabel#evidence{background:#f5f6f8;border:1px solid #dfe3e8;border-radius:8px}QTabWidget::pane{border:1px solid #dfe3e8}
-QTabBar::tab{padding:12px 16px}QScrollArea{border:none;background:white}QTreeWidget{border:1px solid #dfe3e8;border-radius:8px}
+        self.setStyleSheet(theme.build_qss() + '''
+QPushButton { min-height: 34px; padding: 6px 12px; }
+QScrollArea { border: none; background: #ffffff; }
+QWidget#tabPage { background: #ffffff; }
 ''')
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 16, 24, 16)
+        outer.setContentsMargins(20, 16, 20, 16)
         outer.setSpacing(12)
-        title = QLabel('多路线回归', objectName='h1')
+        title = QLabel('多路线回归', objectName='dialogTitle')
         outer.addWidget(title)
-        hint = QLabel('测过的玩法保存成用例，下次成套复测。每步暂停等本轮审图；历史通过不自动沿用。')
+        hint = QLabel('测过的玩法保存成用例，下次成套复测。每步暂停等本轮审图；历史通过不自动沿用。', objectName='hint')
         hint.setWordWrap(True)
         outer.addWidget(hint)
         self.tabs = QTabWidget()
@@ -91,6 +87,7 @@ QTabBar::tab{padding:12px 16px}QScrollArea{border:none;background:white}QTreeWid
 
     def _page(self, name):
         content = QWidget()
+        content.setObjectName('tabPage')
         layout = QVBoxLayout(content)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)

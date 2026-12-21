@@ -93,6 +93,10 @@ class EmueraBuildTests(unittest.TestCase):
             source = root / 'Probe.cs'
             source.write_text('class Probe { static void Main() {} }', encoding='utf-8')
             output = root / 'bin/GameQaEmuera.exe'
-            relative = Path(os.path.relpath(source))
-            self.assertEqual(build(output, source=relative), output)
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                self.assertEqual(build(output, source=Path(source.name)), output)
+            finally:
+                os.chdir(previous)
             self.assertEqual(output.read_bytes()[:2], b'MZ')

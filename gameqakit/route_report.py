@@ -199,6 +199,7 @@ def render_report(data):
     checkpoint = data.get('checkpoint')
     checkpoint_text = ('已导入测试档：' + '、'.join(checkpoint.get('files', {}))
                        + '。导入不等于已在游戏中读档，请以读档步骤画面为准。' if checkpoint else '本轮未登记检查点导入；不能据此认定从某个存档开始。')
+    outcome_cls = {'passed': 'badge-ok', 'failed': 'badge-bad', 'unverified': 'badge-idle'}[data['outcome']]
     articles = []
     for number, row in enumerate(steps, 1):
         image = row.get('image')
@@ -206,36 +207,63 @@ def render_report(data):
                     if image else '<p class="muted">本步没有已确认的操作后截图。</p>')
         error = '<p class="problem">' + text(row.get('error')) + '</p>' if row.get('error') else ''
         paused = '已确认暂停松键' if row.get('pause_confirmed') else '未确认暂停松键'
-        articles.append(f'''<article><div><p class="step-meta">步骤 {number} · {text(states[row['state']])}</p>
+        step_cls = 'badge-ok' if row['state'] == 'done' else ('badge-bad' if row['state'] in ('failed', 'unknown') else 'badge-idle')
+        articles.append(f'''<article><div class="step-body"><p class="step-meta"><span class="badge {step_cls}">步骤 {number} · {text(states[row['state']])}</span></p>
 <h3>{text(row['label'])}</h3><p>{text(row.get('scene'))}</p>{error}<p class="muted">{paused}</p>
 <details><summary>动作与证据详情</summary><dl><dt>动作</dt><dd>{text(row['request']['action'])} {text(row['request']['options'])}</dd>
-<dt>命令编号</dt><dd>{text(row['command_id'])}</dd><dt>截图 SHA-256</dt><dd>{text(row.get('screenshot_sha256'))}</dd></dl></details></div>
+<dt>命令编号</dt><dd class="mono">{text(row['command_id'])}</dd><dt>截图 SHA-256</dt><dd class="mono">{text(row.get('screenshot_sha256'))}</dd></dl></details></div>
 <div class="evidence">{evidence}</div></article>''')
     stop = f'<p class="problem">停止原因：{text(data["stop_reason"])}</p>' if data.get('stop_reason') else ''
+    target_rows = ''.join(
+        f'<dt>{text(k)}</dt><dd class="mono">{text(v)}</dd>'
+        for k, v in (data.get('target') or {}).items()
+    )
+    target_block = f'<dl>{target_rows}</dl>' if target_rows else f'<p class="mono">{text(data.get("target"))}</p>'
     return f'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'">
 <title>{text(data['goal'])} · GameQA 测试结果</title><style>
-:root {{ color-scheme: light dark; --bg: #f5f6f8; --surface: #fff; --fg: #20242d; --muted: #596270; --line: #d6dbe2; --accent: #245ca1; --problem: #9f3030; }}
-@media (prefers-color-scheme: dark) {{ :root {{ --bg: #171a20; --surface: #20252d; --fg: #edf0f5; --muted: #b7c0cc; --line: #48515e; --accent: #93bfff; --problem: #ffb1b1; }} }}
-* {{ box-sizing: border-box; }} body {{ margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }}
-main {{ max-width: 1120px; margin: auto; padding: 40px 28px 64px; }} h1 {{ font-size: clamp(24px, 3.4vw, 36px); line-height: 1.35; margin: 8px 0 24px; }}
-h2 {{ margin: 32px 0 12px; font-size: 23px; }} h3 {{ font-size: 20px; margin: 4px 0 12px; }} p {{ margin: 8px 0; }}
-.step-meta, .muted {{ color: var(--muted); }} .step-meta {{ font-size: 14px; }} .problem {{ color: var(--problem); }}
-.summary, article {{ background: var(--surface); border: 1px solid var(--line); padding: 24px; }}
-.summary dl {{ display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px 16px; }} dt {{ color: var(--muted); }} dd {{ margin: 0; }}
-article {{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 480px); gap: 24px; margin: 16px 0; }}
-.evidence img {{ display: block; width: 100%; max-height: 360px; object-fit: contain; }} .evidence a {{ display: block; }}
-a {{ color: var(--accent); }} summary {{ cursor: pointer; color: var(--accent); min-height: 44px; padding: 10px 0; }} a:focus-visible, summary:focus-visible {{ outline: 3px solid var(--accent); outline-offset: 4px; }}
-dd, h1, h3, p {{ overflow-wrap: anywhere; }} details {{ font-size: 14px; }} details dl {{ margin: 8px 0; }} details dd {{ margin-bottom: 10px; }}
-@media (max-width: 720px) {{ main {{ padding: 24px 16px 40px; }} .summary, article {{ padding: 18px; }} article {{ grid-template-columns: minmax(0, 1fr); }} .summary dl {{ grid-template-columns: minmax(0, 1fr); gap: 2px; }} .summary dd {{ margin-bottom: 10px; }} }}
-</style></head><body><main><header><h1>{text(data['goal'])}</h1></header>
+:root {{ color-scheme: light dark; --bg: #f1f5f9; --surface: #ffffff; --surface-sub: #f8fafc; --fg: #0f172a; --fg-2: #475569; --muted: #64748b; --line: #dbe3ec; --line-strong: #cbd5e1; --accent: #0f766e; --accent-tint: #f0fdfa; --accent-line: #99f6e4; --problem: #e11d48; --problem-tint: #fff1f2; --problem-line: #fecdd3; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg: #0f172a; --surface: #1e293b; --surface-sub: #162032; --fg: #f1f5f9; --fg-2: #cbd5e1; --muted: #94a3b8; --line: #334155; --line-strong: #475569; --accent: #2dd4bf; --accent-tint: #134e4a; --accent-line: #115e59; --problem: #fb7185; --problem-tint: #4c0519; --problem-line: #881337; }} }}
+* {{ box-sizing: border-box; }}
+body {{ margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.65 "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif; }}
+main {{ max-width: 1120px; margin: auto; padding: 28px 24px 56px; }}
+header {{ background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 22px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }}
+h1 {{ font-size: clamp(20px, 2.8vw, 28px); line-height: 1.3; margin: 0; }}
+h2 {{ margin: 26px 0 10px; font-size: 18px; color: var(--fg); }}
+h3 {{ font-size: 16px; margin: 6px 0 10px; }}
+p {{ margin: 6px 0; }}
+.step-meta, .muted {{ color: var(--muted); font-size: 13px; }}
+.mono {{ font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; color: var(--fg-2); }}
+.problem {{ color: var(--problem); background: var(--problem-tint); border: 1px solid var(--problem-line); border-radius: 7px; padding: 8px 12px; font-weight: 600; }}
+.badge {{ display: inline-block; padding: 3px 9px; border-radius: 5px; font-size: 12px; font-weight: 700; line-height: 1.3; border: 1px solid transparent; }}
+.badge-ok {{ background: var(--accent-tint); color: var(--accent); border-color: var(--accent-line); }}
+.badge-bad {{ background: var(--problem-tint); color: var(--problem); border-color: var(--problem-line); }}
+.badge-idle {{ background: var(--surface-sub); color: var(--fg-2); border-color: var(--line); }}
+.summary, article, .scope-card {{ background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 18px 20px; }}
+.summary dl {{ display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 16px; margin: 0 0 12px; }}
+dt {{ color: var(--muted); font-weight: 600; }}
+dd {{ margin: 0; color: var(--fg); }}
+article {{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 500px); gap: 20px; margin: 12px 0; align-items: start; }}
+.evidence {{ background: #0f172a; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }}
+.evidence img {{ display: block; width: 100%; height: auto; max-height: 360px; object-fit: contain; }}
+.evidence a {{ display: block; }}
+a {{ color: var(--accent); text-underline-offset: 3px; }}
+summary {{ cursor: pointer; color: var(--accent); font-weight: 600; min-height: 44px; padding: 10px 0; }}
+a:focus-visible, summary:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 3px; }}
+dd, h1, h3, p {{ overflow-wrap: anywhere; }}
+details {{ font-size: 13.5px; border-top: 1px solid var(--line); margin-top: 10px; }}
+details dl {{ margin: 6px 0 0; }}
+details dd {{ margin-bottom: 8px; }}
+@media (max-width: 760px) {{ main {{ padding: 18px 14px 36px; }} .summary, article {{ padding: 14px; }} article {{ grid-template-columns: minmax(0, 1fr); }} .summary dl {{ grid-template-columns: minmax(0, 1fr); gap: 2px; }} .summary dd {{ margin-bottom: 8px; }} }}
+@media (prefers-reduced-motion: reduce) {{ * {{ scroll-behavior: auto; }} }}
+</style></head><body><main><header><h1>{text(data['goal'])}</h1><span class="badge {outcome_cls}">{text(outcomes[data['outcome']])}</span></header>
 <section class="summary" aria-label="测试摘要"><dl><dt>记录状态</dt><dd>{text(states[data['state']])}</dd>
 <dt>动作执行</dt><dd>{completed} / {len(steps)} 步完成；动作完成不等于玩法目标达成</dd>
 <dt>最后步骤</dt><dd>{text(last)}</dd><dt>AI 复核</dt><dd>{text(outcomes[data['outcome']])}</dd>
 <dt>实例回收</dt><dd>{'已确认回收' if reclaimed else '未确认回收；结束记录不等于关闭游戏'}</dd></dl>{stop}
 <p>{text(data.get('note') or '尚无玩法结论，请核对步骤画面后再结束记录。')}</p></section>
-<h2>起点与范围</h2><p>{text(checkpoint_text)}</p><p class="muted">本页记录显式绑定会话内的动作与画面，不代表其他游戏或完整流程已验证。</p>
-<h2>执行过程</h2>{''.join(articles) or '<p>尚未执行步骤；本页不是通过证明。</p>'}
-<details><summary>目标身份与原始记录</summary><p>{text(data['target'])}</p><a href="report.json">查看原始 JSON 记录</a></details>
+<h2>起点与范围</h2><div class="scope-card"><p>{text(checkpoint_text)}</p><p class="muted">本页记录显式绑定会话内的动作与画面，不代表其他游戏或完整流程已验证。</p></div>
+<h2>执行过程</h2>{''.join(articles) or '<p class="muted">尚未执行步骤；本页不是通过证明。</p>'}
+<details><summary>目标身份与原始记录</summary>{target_block}<a href="report.json">查看原始 JSON 记录</a></details>
 </main></body></html>'''

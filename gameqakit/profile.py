@@ -9,13 +9,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Iterable
 
 # profiles/ 目录：<repo>/profiles，与本包同级
 _PKG_DIR = Path(__file__).resolve().parent
 _PROFILES_DIR = _PKG_DIR.parent / "profiles"
+_GENERIC_EXE_STEMS = frozenset({
+    "game", "client", "launcher", "start", "main", "nw", "bin", "play",
+    "app", "run", "shipping", "win64", "win32", "x64", "x86", "bin64", "bin32",
+})
+_LAST_PROFILE_FILE = ".last_profile"
 
 
 @dataclass
@@ -120,6 +127,109 @@ def save_profile(p: GameProfile) -> Path:
     fp = directory / f"{p.name}.json"
     fp.write_text(json.dumps(p.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
     return fp
+
+
+def _norm_exe(path: str | Path | None) -> str:
+    if not path:
+        return ""
+    raw = os.path.normpath(os.path.abspath(str(path)))
+    return os.path.normcase(raw) if sys.platform == "win32" else raw
+
+
+def derive_profile_name(exe_path: str | Path, *, existing: Iterable[str] | None = None) -> str:
+    """根据游戏可执行文件路径生成干净且不冲突的 profile 名称。"""
+    executable = Path(exe_path)
+    stem = executable.stem or "game"
+    label = stem
+    if stem.casefold() in _GENERIC_EXE_STEMS:
+        for parent in executable.parents:
+            pname = parent.name
+            if pname and pname.casefold() not in _GENERIC_EXE_STEMS and not pname.endswith(":"):
+                label = pname
+                break
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", label).strip(" .")[:60]
+    base = cleaned or re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")[:60] or "game"
+    taken = {item.casefold() for item in (list_profiles() if existing is None else existing)}
+    candidate, seq = base, 2
+    while candidate.casefold() in taken:
+        candidate = f"{base}-{seq}"
+        seq += 1
+    return candidate
+
+
+def find_profile_by_exe(exe_path: str | Path) -> GameProfile | None:
+    """按精确程序路径查找已存在的 profile。"""
+    target = _norm_exe(exe_path)
+    if not target:
+        return None
+    for name in list_profiles():
+        try:
+            item = load_profile(name)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        if (item.name == name and isinstance(item.exe_path, str)
+                and _norm_exe(item.exe_path) == target):
+            return item
+    return None
+
+
+def create_or_load_from_exe(exe_path: str | Path) -> tuple[GameProfile, bool]:
+    """选择游戏 .exe 后自动复用或创建并保存 profile；返回 (profile, created)。"""
+    raw = Path(exe_path).expanduser()
+    if not raw.is_file():
+        raise FileNotFoundError(f"找不到可执行文件：{raw}")
+    if sys.platform == "win32" and raw.suffix.lower() != ".exe":
+        raise ValueError("请选择游戏的 .exe 可执行文件")
+    resolved = raw.resolve()
+    existing = find_profile_by_exe(resolved)
+    if existing is not None:
+        save_last_profile_name(existing.name)
+        return existing, False
+    name = derive_profile_name(resolved)
+    created = GameProfile(name=name, proc=resolved.stem, exe_path=str(resolved))
+    save_profile(created)
+    save_last_profile_name(created.name)
+    return created, True
+
+
+def delete_profile(name: str) -> bool:
+    """删除 profiles/<name>.json；拒绝路径穿越。"""
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise ValueError(f"非法 profile 名称：{name}")
+    fp = profiles_dir() / f"{name}.json"
+    if fp.is_file():
+        fp.unlink()
+        if load_last_profile_name() == name:
+            save_last_profile_name(None)
+        return True
+    return False
+
+
+def load_last_profile_name() -> str | None:
+    """读取上次使用的 profile 名称（隐藏文件，不干扰 list_profiles）。"""
+    fp = profiles_dir() / _LAST_PROFILE_FILE
+    if not fp.is_file():
+        return None
+    try:
+        name = fp.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return None
+    return name or None
+
+
+def save_last_profile_name(name: str | None) -> None:
+    """记录上次使用的 profile 名称。"""
+    directory = profiles_dir()
+    fp = directory / _LAST_PROFILE_FILE
+    try:
+        if not name:
+            if fp.exists():
+                fp.unlink()
+            return
+        directory.mkdir(parents=True, exist_ok=True)
+        fp.write_text(name.strip(), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def profiles_dir() -> Path:
