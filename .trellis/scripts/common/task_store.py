@@ -260,6 +260,8 @@ _SUBAGENT_CONFIG_DIRS: tuple[str, ...] = (
     ".grok",      # Grok Build
     ".kimi-code", # Kimi Code
     ".dsh",       # DeepSeek Harness
+    ".reasonix",
+    ".snow",
 )
 _CODEX_CONFIG_DIR = ".codex"
 

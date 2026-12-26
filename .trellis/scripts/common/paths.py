@@ -152,9 +152,11 @@ def get_developer_workflow(repo_root: Path | None = None) -> str | None:
         repo_root = get_repo_root()
 
     dev_file = repo_root / DIR_WORKFLOW / FILE_DEVELOPER
-
     if not dev_file.is_file():
-        return None
+        main_root = main_worktree_root(repo_root)
+        if not main_root or main_root == repo_root:
+            return None
+        dev_file = main_root / DIR_WORKFLOW / FILE_DEVELOPER
 
     try:
         content = dev_file.read_text(encoding="utf-8")
