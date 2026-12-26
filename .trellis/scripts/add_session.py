@@ -260,12 +260,13 @@ def is_git_worktree(repo_root: Path) -> bool:
     are resolved to absolute paths. In the main working tree these are the
     same directory.
     """
-    rc_dir, git_dir, _ = run_git(["rev-parse", "--git-dir"], cwd=repo_root)
-    rc_common, git_common_dir, _ = run_git(
-        ["rev-parse", "--git-common-dir"], cwd=repo_root
+    rc, out, _ = run_git(
+        ["rev-parse", "--git-dir", "--git-common-dir"], cwd=repo_root
     )
-    if rc_dir != 0 or rc_common != 0:
+    paths = out.splitlines()
+    if rc != 0 or len(paths) != 2:
         return False
+    git_dir, git_common_dir = paths
 
     git_dir_path = (repo_root / git_dir.strip()).resolve()
     git_common_dir_path = (repo_root / git_common_dir.strip()).resolve()
@@ -534,7 +535,7 @@ def _repo_relative(repo_root: Path, path: Path) -> str | None:
         return None
 
 
-def _default_branch_local(repo_root: Path) -> str | None:
+def _default_branch_local(repo_root: Path, known: set[str] | None = None) -> str | None:
     """Resolve the default branch without ever touching the network.
 
     `resolve_default_branch()` falls back to `git remote show origin`, which
@@ -549,7 +550,10 @@ def _default_branch_local(repo_root: Path) -> str | None:
     if rc == 0 and out.strip():
         return out.strip().rsplit("/", 1)[-1]
     for candidate in ("main", "master"):
-        if branch_exists_locally(candidate, repo_root):
+        if known is not None:
+            if f"refs/heads/{candidate}" in known:
+                return candidate
+        elif branch_exists_locally(candidate, repo_root):
             return candidate
     return None
 
@@ -572,6 +576,28 @@ def _convergence_refs(repo_root: Path) -> list[str]:
     if rc == 0:
         add("HEAD")
 
+    # One snapshot per recording; never reuse it for post-commit checks.
+    rc, out, _ = run_git(
+        ["for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/"],
+        cwd=repo_root,
+        timeout=GIT_PROBE_TIMEOUT,
+    )
+    if rc == 0:
+        ordered = [line.strip() for line in out.splitlines() if line.strip()]
+        known = set(ordered)
+        default = _default_branch_local(repo_root, known)
+        if default:
+            for ref in (f"refs/heads/{default}", f"refs/remotes/origin/{default}"):
+                if ref in known:
+                    add(ref)
+        for ref in ordered:
+            if not ref.endswith("/HEAD"):
+                add(ref)
+            if len(refs) >= MAX_CONVERGENCE_REFS:
+                break
+        return refs[:MAX_CONVERGENCE_REFS]
+
+    # If a combined probe times out, retain the independent best-effort probes.
     default = _default_branch_local(repo_root)
     if default:
         for ref in (f"refs/heads/{default}", f"refs/remotes/origin/{default}"):

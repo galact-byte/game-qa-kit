@@ -33,7 +33,7 @@ DIR_SHELL_TICKETS = "shell-tickets"
 # platform that works today.
 DIR_LEGACY_CURSOR_SHELL_TICKETS = "cursor-shell"
 SHELL_TICKET_TTL_SECONDS = 30
-TASK_SESSION_COMMANDS = {"start", "current", "finish"}
+TASK_SESSION_COMMANDS = {"create", "start", "current", "finish"}
 
 _SESSION_KEYS = ("session_id", "sessionId", "sessionID")
 _CONVERSATION_KEYS = ("conversation_id", "conversationId", "conversationID")
@@ -75,6 +75,9 @@ _ENV_SESSION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # DSH_SESSION_ID is the only name here no other vendor sets, so first place
     # is safe: it cannot mis-claim a non-DSH session.
     ("dsh", ("DSH_SESSION_ID",)),
+    # Grok Build 1.0.116 exports both variables to agent shells (issue #2).
+    # Prefer that pair over an inherited outer Claude or Codex session.
+    ("grok", ("GROK_SESSION_ID",)),
     # REAL, undocumented (verified 2026-08-05 in a live Claude Code 2.1.221 bash
     # child; absent from code.claude.com/docs/en/env-vars). CLAUDE_SESSION_ID
     # was removed here — verified absent from that same live environment.
@@ -348,6 +351,8 @@ def _lookup_env_context_key(platform_name: str | None) -> str | None:
     env_platform_name = _env_platform_name(platform_name)
 
     for name, keys in _iter_env_keys(_ENV_SESSION_KEYS, env_platform_name):
+        if name == "grok" and os.environ.get("GROK_AGENT") != "1":
+            continue
         for key in keys:
             value = _string_value(os.environ.get(key))
             if value:
@@ -424,6 +429,11 @@ def _pending_ticket_matches_args(ticket: dict[str, Any], repo_root: Path) -> boo
             continue
         if _string_value(subcommand.get("name")) != command_name:
             continue
+        if command_name == "create":
+            digest = hashlib.sha256("\0".join(args[1:]).encode("utf-8")).hexdigest()
+            if subcommand.get("argv_sha256") == digest:
+                return True
+            continue
         if command_name != "start":
             return True
         task_ref = args[1] if len(args) > 1 else None
@@ -481,12 +491,11 @@ def _matching_ticket_context_key(
     return _string_value(ticket.get("context_key"))
 
 
-def _lookup_shell_ticket_context_key() -> str | None:
+def _lookup_shell_ticket_context_key(*, fallback: str | None = None) -> str | None:
     """Resolve session identity from a short-lived shell ticket.
 
-    No researched platform exports its session id into a shell child, but every
-    hook-capable one hands that id to a hook. So the hook that runs just before
-    a shell command writes a ticket, and this reads it back. A ticket counts
+    Some hosts provide a session id only to hooks, not shell children.
+    The pre-shell hook writes a ticket, and this reads it back. A ticket counts
     only when it is fresh, was written for this repo, and matches the `task.py`
     subcommand now running — and only when exactly one fresh context key
     matches. Two concurrent windows therefore both degrade rather than one
@@ -494,7 +503,7 @@ def _lookup_shell_ticket_context_key() -> str | None:
     """
     repo_root = _find_repo_root_from_cwd()
     if repo_root is None:
-        return None
+        return fallback
 
     now = time.time()
     candidates: set[str] = set()
@@ -506,9 +515,9 @@ def _lookup_shell_ticket_context_key() -> str | None:
             if context_key:
                 candidates.add(context_key)
 
-    if len(candidates) == 1:
-        return next(iter(candidates))
-    return None
+    if not candidates:
+        return fallback
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 
 def resolve_context_key(
@@ -576,10 +585,26 @@ def resolve_context_key(
         if env_context_key:
             return env_context_key
 
-    # Last in the chain on purpose: a platform that genuinely exports identity
-    # into the shell outranks a ticket, and no platform name gates the lookup.
     if allow_environment_context:
-        return _lookup_shell_ticket_context_key()
+        # Native shell IDs can be inherited by nested clients. Never mask a
+        # ticket conflict or override a platform-specific hook with another host.
+        fallback = None
+        open_id = _string_value(os.environ.get("OPENCODE_SESSION_ID"))
+        pi_id = _string_value(os.environ.get("PI_SESSION_ID"))
+        if open_id and platform_name in (None, "opencode"):
+            fallback = _context_key("opencode", "session", open_id)
+        elif pi_id and platform_name in (None, "pi", "omp"):
+            # OMP shares Pi's ID variable but tags each command as <id>@<pid>.
+            tag = os.environ.get("OMP_BASH_SESSION", "")
+            if re.fullmatch(re.escape(pi_id) + r"@[1-9][0-9]*", tag):
+                if platform_name != "pi":
+                    fallback = _context_key("omp", "session", pi_id)
+            elif platform_name != "omp":
+                # Match the Pi extension's contextKey for non-UUID session IDs.
+                normalized = re.sub(r"[^A-Za-z0-9._-]+", "_", pi_id)
+                suffix = "" if normalized == pi_id else f"_{_hash_value(pi_id)}"
+                fallback = _sanitize_key(f"pi_{normalized}{suffix}")
+        return _lookup_shell_ticket_context_key(fallback=fallback)
     return None
 
 

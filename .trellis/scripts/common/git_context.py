@@ -59,9 +59,9 @@ def main() -> None:
     parser.add_argument(
         "--mode",
         "-m",
-        choices=["default", "record", "packages", "phase", "spec"],
+        choices=["default", "record", "packages", "phase", "startup", "spec"],
         default="default",
-        help="Output mode: default (full context), record (for record-session), packages (package info only), phase (workflow step extraction), spec (specs governing a file)",
+        help="Output mode: default (full context), record (for record-session), packages (package info only), phase (workflow step extraction), startup (overview and phase index as JSON), spec (specs governing a file)",
     )
     parser.add_argument(
         "--step",
@@ -88,7 +88,9 @@ def main() -> None:
             print(json.dumps(get_context_packages_json(), indent=2, ensure_ascii=False))
         else:
             print(get_context_packages_text())
-    elif args.mode == "phase":
+    elif args.mode in ("phase", "startup"):
+        if args.mode == "startup" and args.step:
+            parser.error("--step requires --mode phase")
         content = get_step(args.step) if args.step else get_phase_index()
         if not content.strip():
             if args.step:
@@ -100,7 +102,16 @@ def main() -> None:
                 args.platform, read_trellis_config()
             )
             content = filter_platform(content, effective)
-        print(content, end="")
+        if args.mode == "startup":
+            from contextlib import redirect_stdout
+            from io import StringIO
+
+            # Preserve the regular overview, including any update hint.
+            with redirect_stdout(StringIO()) as overview:
+                output_text()
+            print(json.dumps({"overview": overview.getvalue(), "workflow": content}, ensure_ascii=False))
+        else:
+            print(content, end="")
     elif args.mode == "spec":
         if not args.file:
             parser.error("--file is required with --mode spec")
