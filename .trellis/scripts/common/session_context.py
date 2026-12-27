@@ -576,6 +576,55 @@ def output_json(repo_root: Path | None = None) -> None:
 # Text Output
 # =============================================================================
 
+def _spec_review(directory: Path) -> str:
+    # These are hints, not an archive gate. Legacy tasks may only have a PRD.
+    for name in ('implement.md', 'prd.md'):
+        try:
+            with (directory / name).open(encoding='utf-8-sig') as source:
+                matches = re.findall(r'(?im)^\s*Spec review[:：]([^\n]*)', source.read())
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError):
+            return 'unreadable review'
+        if matches:
+            return matches[-1].strip() or 'N/A'
+    return ''
+
+
+def closeout_hint(tasks, developer: str | None) -> str:
+    if not developer:
+        return ''
+    candidates = []
+    for task in tasks:
+        if task.assignee != developer:
+            continue
+        if task.status == 'completed' or (task.status == 'in_progress' and (
+            task.raw.get('commit') or _spec_review(task.directory)
+        )):
+            candidates.append(task.dir_name)
+            if len(candidates) == 4:
+                break
+    if not candidates:
+        return ''
+    names = ', '.join(candidates[:3]) + (' …' if len(candidates) > 3 else '')
+    return f'Closeout review: {names} — check --mode record at wrap-up; not approval or proof of completion.'
+
+
+def _review_note(root: Path, review: str, commit: object) -> str:
+    if not review:
+        return 'missing Spec review: check the actual changes'
+    if review.lower() in ('n/a', 'none', 'todo', '-', '无', '无需更新'):
+        return 'explain why the contracts are unchanged'
+    for ref in re.findall(r'\.trellis/spec/[^`\s]+?\.md', review):
+        if '..' in Path(ref).parts or not (root / ref).is_file():
+            return 'missing spec file; check the referenced section'
+    if not isinstance(commit, str) or not re.fullmatch(r'[a-fA-F0-9]{7,64}', commit):
+        return 'verify work commits and spec coverage manually'
+    if run_git(['rev-parse', '--verify', commit + '^{commit}'], cwd=root, timeout=2)[0]:
+        return 'unresolved work commit; verify repository and revision'
+    return 'compare work diff with spec and acceptance evidence'
+
+
 def get_context_text(repo_root: Path | None = None) -> str:
     """Get context as formatted text.
 
@@ -688,6 +737,9 @@ def get_context_text(repo_root: Path | None = None) -> str:
 
     if my_task_count == 0:
         lines.append("(no tasks assigned to you)")
+    hint = closeout_hint(all_tasks.values(), developer)
+    if hint:
+        lines.append(hint)
     lines.append("")
 
     # Journal file
@@ -838,6 +890,9 @@ def get_context_text_record(repo_root: Path | None = None) -> str:
         if t.assignee == developer:
             progress = children_progress(t.children, all_statuses)
             lines.append(f"- [{t.priority}] {t.title} ({t.status}){progress} — {t.dir_name}")
+            if developer and t.status in ('in_progress', 'completed'):
+                note = _review_note(repo_root, _spec_review(t.directory), t.raw.get('commit'))
+                lines.append(f'  Review: {note}')
             my_task_count += 1
 
     if my_task_count == 0:
