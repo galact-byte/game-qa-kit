@@ -13,7 +13,6 @@ Provides:
 
 from __future__ import annotations
 
-import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -114,7 +113,7 @@ def archive_destination_for(task_dir_abs: Path) -> Path:
     return tasks_dir / "archive" / year_month / task_dir_abs.name
 
 
-def archive_task_dir(task_dir_abs: Path, repo_root: Path | None = None) -> Path | None:
+def archive_task_dir(task_dir_abs: Path, repo_root: Path | None = None, *, destination: Path | None = None) -> Path | None:
     """Archive a task directory to archive/{YYYY-MM}/.
 
     Args:
@@ -128,7 +127,8 @@ def archive_task_dir(task_dir_abs: Path, repo_root: Path | None = None) -> Path 
         print(f"Error: task directory not found: {task_dir_abs}", file=sys.stderr)
         return None
 
-    dest = archive_destination_for(task_dir_abs)
+    # Keep the preflighted destination even across a month boundary.
+    dest = destination or archive_destination_for(task_dir_abs)
     month_dir = dest.parent
 
     # Create archive directory
@@ -156,8 +156,9 @@ def archive_task_dir(task_dir_abs: Path, repo_root: Path | None = None) -> Path 
         return None
 
     try:
-        shutil.move(str(task_dir_abs), str(dest))
-    except (OSError, IOError, shutil.Error) as e:
+        # Never fall back to copy/delete: a partial copy cannot be rolled back safely.
+        task_dir_abs.rename(dest)
+    except OSError as e:
         print(f"Error: Failed to move task to archive: {e}", file=sys.stderr)
         return None
 
@@ -166,7 +167,8 @@ def archive_task_dir(task_dir_abs: Path, repo_root: Path | None = None) -> Path 
 
 def archive_task_complete(
     task_dir_abs: Path,
-    repo_root: Path | None = None
+    repo_root: Path | None = None,
+    *, destination: Path | None = None,
 ) -> dict[str, str]:
     """Complete archive workflow: archive directory.
 
@@ -181,7 +183,7 @@ def archive_task_complete(
         print(f"Error: task directory not found: {task_dir_abs}", file=sys.stderr)
         return {}
 
-    archive_dest = archive_task_dir(task_dir_abs, repo_root)
+    archive_dest = archive_task_dir(task_dir_abs, repo_root, destination=destination)
     if archive_dest:
         return {"archived_to": str(archive_dest)}
 

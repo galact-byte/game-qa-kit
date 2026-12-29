@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .archive_paths import ArchiveEdits, check_archive, creation_slug
 from .config import (
     get_codex_dispatch_mode,
     get_dispatch_mode,
@@ -197,40 +198,6 @@ def _report_write_failure(path: Path) -> None:
         "Check permissions and free disk space, then retry.",
         file=sys.stderr,
     )
-
-
-def _restore_child_links(unlinked: dict[Path, str | None]) -> None:
-    """Put back the parent links this archive attempt already removed.
-
-    The unlink loop below walks a parent's children one at a time, so a
-    failure part-way through leaves the earlier children carrying
-    ``parent: null`` while their parent is still in the active tree. That is
-    the mirror image of the dangling reference the same loop already refuses
-    to create, and nothing repairs it later either, so undo it before the
-    failure is reported.
-
-    Restoring is best-effort: if a child cannot be written back, name it so
-    the caller can re-link it by hand instead of guessing which one broke.
-    """
-    broken: list[str] = []
-    for child_json, original_parent in unlinked.items():
-        child_data, _ = read_json_checked(child_json)
-        if child_data is None:
-            broken.append(child_json.parent.name)
-            continue
-        child_data["parent"] = original_parent
-        if not write_json(child_json, child_data):
-            broken.append(child_json.parent.name)
-    if broken:
-        print(
-            colored(
-                f"Warning: could not restore the parent link on: {', '.join(broken)}. "
-                "Re-link each one with `node .trellis/scripts/python.cjs .trellis/scripts/task.py "
-                "add-subtask <parent> <child>`.",
-                Colors.RED,
-            ),
-            file=sys.stderr,
-        )
 
 
 # =============================================================================
@@ -417,8 +384,6 @@ def cmd_create(args: argparse.Namespace) -> int:
             print(DEVELOPER_HINT, file=sys.stderr)
             return 1
 
-    ensure_tasks_dir(repo_root)
-
     # Get current developer as creator
     creator = get_developer(repo_root) or assignee
 
@@ -493,6 +458,12 @@ def cmd_create(args: argparse.Namespace) -> int:
             print("No task was created. Fix the parent task.json, then retry.", file=sys.stderr)
             return 1
 
+    try:
+        slug = creation_slug(repo_root, tasks_dir, f"{date_prefix}-", slug, bool(args.slug))
+    except (ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    ensure_tasks_dir(repo_root)
     dir_name = f"{date_prefix}-{slug}"
     task_dir = tasks_dir / dir_name
     task_json_path = task_dir / FILE_TASK_JSON
@@ -1356,7 +1327,13 @@ def cmd_archive(args: argparse.Namespace) -> int:
     dir_name = task_dir.name
     task_json_path = task_dir / FILE_TASK_JSON
 
-    # Update status before archiving
+    try:
+        check_archive(repo_root, task_dir, archive_dest_check, not getattr(args, "no_commit", False))
+    except (OSError, ValueError) as exc:
+        print(f"Not archived: {exc}", file=sys.stderr)
+        return 1
+
+    edits = ArchiveEdits()
     today = datetime.now().strftime("%Y-%m-%d")
     # Names of child task dirs whose task.json gets modified below; passed
     # into safe_archive_paths_to_add so they're staged in this commit.
@@ -1390,9 +1367,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
                 )
                 return 1
 
-            data["status"] = "completed"
-            data["completedAt"] = today
-            if not write_json(task_json_path, data):
+            if not edits.update(task_json_path, data, status="completed", completedAt=today):
                 _report_write_failure(task_json_path)
                 print(
                     f"Not archived: {_repo_relative_path(task_dir, repo_root)} is unchanged. "
@@ -1409,12 +1384,6 @@ def cmd_archive(args: argparse.Namespace) -> int:
             task_children = data.get("children", [])
 
             # If this is a parent, clear parent field in all children.
-            # Remember each link removed so a later failure in this loop can
-            # put it back (see _restore_child_links). Keyed by the child's
-            # task.json: a `children` list that names the same child twice
-            # would otherwise record a second, already-cleared snapshot and
-            # the restore would write that `null` back over the real parent.
-            unlinked_children: dict[Path, str | None] = {}
             if task_children:
                 for child_name in task_children:
                     child_dir_path = find_task_by_name(child_name, tasks_dir)
@@ -1433,33 +1402,12 @@ def cmd_archive(args: argparse.Namespace) -> int:
                                     file=sys.stderr,
                                 )
                                 continue
-                            # Only the first visit to a child records its original
-                            # parent: a `children` list naming the same child twice
-                            # would otherwise snapshot the already-cleared value and
-                            # the restore would write that `null` back over the link.
-                            first_visit = child_json not in unlinked_children
-                            original_parent = child_data.get("parent")
-                            if first_visit:
-                                unlinked_children[child_json] = original_parent
-                            child_data["parent"] = None
-                            if not write_json(child_json, child_data):
-                                # Stop before the move: a child pointing at a
-                                # parent that has left .trellis/tasks/ is a
-                                # dangling reference nothing repairs later.
-                                # Put back the children already unlinked above —
-                                # their parent is staying, so losing the link the
-                                # other way round is just as unrecoverable.
-                                # Retrying is safe — every step so far is
-                                # idempotent.
-                                if first_visit:
-                                    # The link never came off, so there is nothing
-                                    # to put back for this child.
-                                    del unlinked_children[child_json]
-                                _restore_child_links(unlinked_children)
+                            if not edits.update(child_json, child_data, parent=None):
+                                edits.restore()
                                 _report_write_failure(child_json)
                                 print(
                                     f"Not archived: {_repo_relative_path(task_dir, repo_root)} is "
-                                    f"marked completed but stays in place because child "
+                                    f"still active because child "
                                     f"'{child_dir_path.name}' could not be unlinked. "
                                     "Fix the child, then run archive again.",
                                     file=sys.stderr,
@@ -1467,13 +1415,10 @@ def cmd_archive(args: argparse.Namespace) -> int:
                                 return 1
                             modified_children.append(child_dir_path.name)
 
-    # Clear any session that still points at this task before the path moves.
-    from .active_task import clear_task_from_sessions
-    clear_task_from_sessions(str(task_dir), repo_root)
-
-    # Archive
-    result = archive_task_complete(task_dir, repo_root)
+    result = archive_task_complete(task_dir, repo_root, destination=archive_dest_check)
     if "archived_to" in result:
+        from .active_task import clear_task_from_sessions
+        clear_task_from_sessions(str(task_dir), repo_root)
         archive_dest = Path(result["archived_to"])
         year_month = archive_dest.parent.name
         print(colored(f"Archived: {dir_name} -> archive/{year_month}/", Colors.GREEN), file=sys.stderr)
@@ -1499,6 +1444,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
         run_task_hooks("after_archive", archived_json, repo_root)
         return 0
 
+    edits.restore()
     return 1
 
 

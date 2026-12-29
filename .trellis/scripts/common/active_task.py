@@ -833,7 +833,8 @@ def clear_active_task(
 
 def clear_task_from_sessions(task_path: str, repo_root: Path) -> int:
     """Delete all session runtime files that point at a task."""
-    target = _canonical_task_ref(task_path, repo_root) or normalize_task_ref(task_path)
+    # Resolve bare names and absolute pointers even after the directory moved.
+    target = resolve_task_ref(task_path, repo_root)
     if not target:
         return 0
 
@@ -847,7 +848,7 @@ def clear_task_from_sessions(task_path: str, repo_root: Path) -> int:
         current = _string_value(context.get("current_task"))
         if not current:
             continue
-        current_ref = _canonical_task_ref(current, repo_root) or normalize_task_ref(current)
+        current_ref = resolve_task_ref(current, repo_root)
         if current_ref != target:
             continue
         if session_path.is_file() and _remove_file(session_path):

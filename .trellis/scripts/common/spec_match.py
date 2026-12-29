@@ -341,17 +341,22 @@ def match_specs_for_file(repo_root: Path, file_path: str | Path) -> list[SpecMat
     Scans ``.trellis/spec/**/*.md`` with bounded head-reads only. Never raises;
     unreadable or malformed spec files are skipped with a stderr warning.
     """
+    rel = normalize_repo_relative(repo_root, file_path)
+    if rel is None:
+        return []
+    return match_specs_for_paths(repo_root, [rel]).get(rel, [])
+
+
+def match_specs_for_paths(repo_root: Path, paths: list[str]) -> dict[str, list[SpecMatch]]:
+    """Scan once per event, with normalized paths in original tool order."""
     try:
         repo_root = Path(repo_root).resolve()
         spec_dir = repo_root / DIR_WORKFLOW / DIR_SPEC
-        if not spec_dir.is_dir():
-            return []
-        rel = normalize_repo_relative(repo_root, file_path)
-        if rel is None:
-            return []
+        if not paths or not spec_dir.is_dir():
+            return {}
 
-        matches: list[SpecMatch] = []
-        specificity: dict[str, tuple[int, int, int, int]] = {}
+        matches: dict[str, list[SpecMatch]] = {rel: [] for rel in paths}
+        specificity: dict[tuple[str, str], tuple[int, int, int, int]] = {}
         for spec_file in spec_dir.rglob("*.md"):
             spec_rel = spec_file.relative_to(repo_root).as_posix()
             try:
@@ -368,12 +373,17 @@ def match_specs_for_file(repo_root: Path, file_path: str | Path) -> list[SpecMat
                 continue
             if frontmatter.superseded:
                 continue
+            remaining = set(paths)
             for glob in frontmatter.paths:
                 error = validate_glob(glob)
                 if error is not None:
                     _warn(f"invalid glob {glob!r} in {spec_rel}: {error}")
                     continue
-                if glob_to_regex(glob).match(rel):
+                pattern = glob_to_regex(glob)
+                for rel in tuple(remaining):
+                    if not pattern.match(rel):
+                        continue
+                    remaining.remove(rel)
                     scored_glob = glob + "**" if glob.endswith("/") else glob
                     wildcard_count = scored_glob.count("*") + scored_glob.count("?")
                     segments = scored_glob.split("/")
@@ -381,26 +391,28 @@ def match_specs_for_file(repo_root: Path, file_path: str | Path) -> list[SpecMat
                         "*" not in segment and "?" not in segment
                         for segment in segments
                     )
-                    specificity[spec_rel] = (
+                    specificity[rel, spec_rel] = (
                         0 if wildcard_count == 0 else 1,
                         -literal_segments,
                         wildcard_count,
                         -(len(scored_glob) - wildcard_count),
                     )
-                    matches.append(
+                    matches[rel].append(
                         SpecMatch(
                             spec_path=spec_file,
                             rel_path=spec_rel,
                             description=frontmatter.description,
                         )
                     )
+                if not remaining:
                     break
 
         # Payload assembly spends its budget in this order. Exact and narrowly
         # scoped matches must therefore outrank broad tree globs; alphabetic
         # order is only a deterministic tie-break.
-        matches.sort(key=lambda m: (*specificity[m.rel_path], m.rel_path))
+        for rel, group in matches.items():
+            group.sort(key=lambda m: (*specificity[rel, m.rel_path], m.rel_path))
         return matches
     except Exception as exc:  # Never raise — callers are hooks/context tools.
         _warn(f"spec scan failed: {exc}")
-        return []
+        return {}
